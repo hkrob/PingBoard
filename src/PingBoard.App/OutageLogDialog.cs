@@ -43,7 +43,7 @@ public static class OutageLogDialog
             var all = vm.Outages();
             var wanted = showDegraded.IsChecked == true
                 ? all
-                : [.. all.Where(o => o.Kind != TransitionKind.Degraded)];
+                : all.Where(o => o.Kind != TransitionKind.Degraded).ToArray();
 
             list.Items.Clear();
 
