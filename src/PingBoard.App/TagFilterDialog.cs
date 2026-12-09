@@ -62,7 +62,7 @@ public static class TagFilterDialog
         }
 
         dialog.PrimaryButtonClick += (_, _) =>
-            vm.SetTabTags(tab, [.. boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Content)]);
+            vm.SetTabTags(tab, boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Content).ToArray());
 
         await dialog.ShowAsync();
     }

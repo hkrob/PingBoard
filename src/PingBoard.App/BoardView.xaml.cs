@@ -221,8 +221,8 @@ public sealed partial class BoardView : UserControl
     /// <summary>The menu's rows, falling back to the clicked item's own row if Opening did not run.</summary>
     private IReadOnlyList<TargetRow> MenuRows(object sender) =>
         _menuRows.Count > 0 ? _menuRows
-        : sender is FrameworkElement { DataContext: TargetRow row } ? [row]
-        : [];
+        : sender is FrameworkElement { DataContext: TargetRow row } ? new[] { row }
+        : Array.Empty<TargetRow>();
 
     private TargetRow? MenuRow(object sender) =>
         _menuRow ?? (sender is FrameworkElement { DataContext: TargetRow row } ? row : null);
@@ -873,7 +873,7 @@ public sealed partial class BoardView : UserControl
     }
 
     /// <summary>Maps each sortable column to the header that should carry the arrow.</summary>
-    private IEnumerable<(SortKey Key, TextBlock Header)> SortableHeaders =>
+    private (SortKey Key, TextBlock Header)[] SortableHeaders =>
     [
         (SortKey.Status, HdrStatus),
         (SortKey.Name, HdrName),

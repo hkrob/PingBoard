@@ -63,7 +63,7 @@ public static class SiteFilterDialog
         }
 
         dialog.PrimaryButtonClick += (_, _) =>
-            vm.SetTabSites(tab, [.. boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Content)]);
+            vm.SetTabSites(tab, boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Content).ToArray());
 
         await dialog.ShowAsync();
     }
