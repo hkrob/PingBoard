@@ -76,16 +76,9 @@ public sealed class AlertDispatcher : IAsyncDisposable
         var settings = _settings;
         if (!settings.AnyEnabled) return;
 
-        // Soft transitions are opt-in, and checked before the recovery rule so that turning
-        // degraded alerts off silences both halves rather than leaving the "cleared" message
-        // arriving for a condition that was never announced.
-        if (transition.Kind != TransitionKind.Hard && !settings.NotifyOnDegraded) return;
-
-        // Bookkeeping for the outage log, not news: the "down" alert sent alongside it says all
-        // there is to say.
-        if (transition.IsSuperseded) return;
-
-        if (transition.Up && !settings.NotifyOnRecovery) return;
+        // One switch per event (NotifyPolicy). A superseded transition is bookkeeping for the
+        // outage log, not news, and no setting announces it.
+        if (!NotifyPolicy.Allows(settings.Events, transition)) return;
 
         if (IsWithinCooldown(transition, settings)) return;
 

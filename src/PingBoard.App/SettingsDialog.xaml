@@ -65,7 +65,6 @@
             <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
                        Text="Failures before 'down' is the default for every host; any target can override it from its own edit dialog. Resume settle is the pause after waking from sleep before probing restarts, so a NIC that has not finished negotiating does not produce a burst of false failures." />
 
-            <CheckBox x:Name="NotifyCheck" Content="Notify on state change (down and recovered only)" />
             <CheckBox x:Name="LogCheck" Content="Log transitions to CSV" />
             <CheckBox x:Name="OutageLogCheck" Content="Keep an outage log that survives restarts" />
             <TextBox x:Name="LogPathBox" Header="Log file" PlaceholderText="pingboard-events.csv" />
@@ -79,12 +78,9 @@
                 <NumberBox x:Name="DegradedLossBox" Header="Loss over (%)" Width="190"
                            Minimum="0" Maximum="100" SpinButtonPlacementMode="Inline" />
             </StackPanel>
-            <StackPanel Orientation="Horizontal" Spacing="12">
-                <NumberBox x:Name="DegradedSamplesBox" Header="Averaged over N probes" Width="190"
-                           Minimum="3" Maximum="1000" SpinButtonPlacementMode="Inline" />
-                <CheckBox x:Name="NotifyDegradedCheck" Content="Notify when degraded"
-                          VerticalAlignment="Bottom" Margin="0,0,0,6" />
-            </StackPanel>
+            <NumberBox x:Name="DegradedSamplesBox" Header="Averaged over N probes" Width="190"
+                       Minimum="3" Maximum="1000" SpinButtonPlacementMode="Inline"
+                       HorizontalAlignment="Left" />
             <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
                        Text="Zero means off, which is the default for both. A host that is still replying but slow shows as DEGRADED rather than green. These are global defaults and are usually the wrong number for any particular host — 60 ms is a broken LAN and an excellent link to another continent — so set them per target where it matters." />
 
@@ -97,6 +93,61 @@
             </StackPanel>
             <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
                        Text="HTTPS targets only. The certificate is read on its own connection rather than on every probe, and the expiry date shows in the target's tooltip." />
+
+            <!-- One switch per event and channel. The webhook/email column does nothing until a
+                 webhook or email is set up below, which the caption says. -->
+            <TextBlock Text="Notifications" FontWeight="SemiBold" Margin="0,6,0,0" />
+            <Grid ColumnSpacing="8" RowSpacing="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="200" />
+                    <ColumnDefinition Width="110" />
+                    <ColumnDefinition Width="110" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Column="0" Text="Event" FontSize="12" Opacity="0.65" />
+                <TextBlock Grid.Column="1" Text="Desktop" FontSize="12" Opacity="0.65" />
+                <TextBlock Grid.Column="2" Text="Webhook / email" FontSize="12" Opacity="0.65" />
+
+                <TextBlock Grid.Row="1" Text="Host down" VerticalAlignment="Center" />
+                <CheckBox x:Name="DesktopDownCheck" Grid.Row="1" Grid.Column="1" MinWidth="0"
+                          AutomationProperties.Name="Desktop notification when a host goes down" />
+                <CheckBox x:Name="RemoteDownCheck" Grid.Row="1" Grid.Column="2" MinWidth="0"
+                          AutomationProperties.Name="Webhook and email alert when a host goes down" />
+
+                <TextBlock Grid.Row="2" Text="Host recovered" VerticalAlignment="Center" />
+                <CheckBox x:Name="DesktopRecoveredCheck" Grid.Row="2" Grid.Column="1" MinWidth="0"
+                          AutomationProperties.Name="Desktop notification when a host recovers" />
+                <CheckBox x:Name="RemoteRecoveredCheck" Grid.Row="2" Grid.Column="2" MinWidth="0"
+                          AutomationProperties.Name="Webhook and email alert when a host recovers" />
+
+                <TextBlock Grid.Row="3" Text="Degraded" VerticalAlignment="Center" />
+                <CheckBox x:Name="DesktopDegradedCheck" Grid.Row="3" Grid.Column="1" MinWidth="0"
+                          AutomationProperties.Name="Desktop notification when a host becomes degraded" />
+                <CheckBox x:Name="RemoteDegradedCheck" Grid.Row="3" Grid.Column="2" MinWidth="0"
+                          AutomationProperties.Name="Webhook and email alert when a host becomes degraded" />
+
+                <TextBlock Grid.Row="4" Text="Back to normal" VerticalAlignment="Center" />
+                <CheckBox x:Name="DesktopNormalCheck" Grid.Row="4" Grid.Column="1" MinWidth="0"
+                          AutomationProperties.Name="Desktop notification when a degraded host is back to normal" />
+                <CheckBox x:Name="RemoteNormalCheck" Grid.Row="4" Grid.Column="2" MinWidth="0"
+                          AutomationProperties.Name="Webhook and email alert when a degraded host is back to normal" />
+
+                <TextBlock Grid.Row="5" Text="Certificate expiring" VerticalAlignment="Center" />
+                <CheckBox x:Name="DesktopCertificateCheck" Grid.Row="5" Grid.Column="1" MinWidth="0"
+                          AutomationProperties.Name="Desktop notification when a certificate is expiring" />
+                <CheckBox x:Name="RemoteCertificateCheck" Grid.Row="5" Grid.Column="2" MinWidth="0"
+                          AutomationProperties.Name="Webhook and email alert when a certificate is expiring" />
+            </Grid>
+            <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
+                       Text="Desktop notifications pop up on this PC; muting from the tray silences them for a while without changing these. The webhook / email column applies once a webhook or email is set up below. Degraded needs a latency or loss threshold, and certificate warnings are for HTTPS targets." />
 
             <!-- Webhook and email were configurable only by hand-editing the ini, which made a
                  shipped feature effectively invisible. Collapsed by default so the dialog does not
@@ -129,17 +180,11 @@
                     <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
                                Text="Credentials are encrypted with DPAPI for this Windows account, so a config file copied to another machine or into a repository carries no usable secret — and must have them re-entered there." />
 
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <NumberBox x:Name="MinIntervalBox" Header="Minimum seconds between alerts" Width="230"
-                                   Minimum="0" Maximum="86400" SpinButtonPlacementMode="Inline" />
-                        <CheckBox x:Name="NotifyRecoveryCheck" Content="Also alert on recovery"
-                                  VerticalAlignment="Bottom" Margin="0,0,0,6" />
-                    </StackPanel>
-
-                    <CheckBox x:Name="NotifyDegradedRemoteCheck"
-                              Content="Also send degraded and certificate alerts" />
+                    <NumberBox x:Name="MinIntervalBox" Header="Minimum seconds between alerts" Width="230"
+                               Minimum="0" Maximum="86400" SpinButtonPlacementMode="Inline"
+                               HorizontalAlignment="Left" />
                     <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
-                               Text="Separate from the desktop toggle above. A notification here is glanceable and costs a second; these usually land in a channel somebody is on call for." />
+                               Text="Which events are sent is chosen in the Webhook / email column under Notifications above." />
 
                     <StackPanel Orientation="Horizontal" Spacing="12">
                         <Button x:Name="TestAlertButton" Content="Send a test alert" Click="OnSendTestAlert" />

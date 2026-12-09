@@ -23,7 +23,11 @@ public sealed class Settings
     /// </summary>
     public int MaxConcurrent { get; set; } = 32;
 
-    public bool NotifyOnChange { get; set; } = true;
+    /// <summary>
+    /// Which events raise a desktop notification. Replaces the pre-1.14 <c>NotifyOnChange</c> and
+    /// <c>NotifyOnDegraded</c> switches, which a board without this key is still read from.
+    /// </summary>
+    public NotifyEvents DesktopEvents { get; set; } = NotifyEvents.Default;
 
     /// <summary>
     /// Consecutive failures before a target is declared down and a notification fires. Stops a
@@ -73,13 +77,6 @@ public sealed class Settings
     /// </summary>
     public int DegradedSamples { get; set; } = 20;
 
-    /// <summary>
-    /// Raise a notification when a target enters or leaves the degraded state. Off by default:
-    /// degradation is a condition you look at, not an emergency you are woken for, and the board
-    /// and the outage log both record it either way.
-    /// </summary>
-    public bool NotifyOnDegraded { get; set; }
-
     /// <summary>Record up/down transitions to the outage log, so they survive a restart.</summary>
     public bool OutageLogEnabled { get; set; } = true;
 
@@ -118,6 +115,7 @@ public sealed class Settings
     /// <summary>Clamps every value into a sane range. Applied after loading a hand-edited file.</summary>
     public void Validate()
     {
+        DesktopEvents &= NotifyEvents.All;
         IntervalMs = Math.Clamp(IntervalMs, 250, 3_600_000);
         TimeoutMs = Math.Clamp(TimeoutMs, 100, 60_000);
         PayloadBytes = Math.Clamp(PayloadBytes, 0, 65_500);

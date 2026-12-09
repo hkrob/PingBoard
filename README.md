@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 521 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 543 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -425,14 +425,16 @@ DegradedLatencyMs=120
 DegradedLossPercent=2
 ```
 
-Notifications for it are opt-in separately, and off by default — a slow link is something to notice,
-not to be woken for.
+Notifications for it are opt-in, and off by default — a slow link is something to notice, not to
+be woken for. See [Choosing notifications](#choosing-notifications).
 
 ### Certificate expiry
 
 HTTPS targets have their TLS certificate read every few hours, on its own connection rather than on
 every probe: a certificate changes a handful of times a year, and re-reading it every two seconds to
-watch a date not move is pure cost. Crossing `CertWarnDays` raises one alert.
+watch a date not move is pure cost. Crossing `CertWarnDays` raises one alert — on the desktop, by
+webhook/email, both or neither, as chosen under [Choosing notifications](#choosing-notifications);
+it is off by default.
 
 Two columns carry it, alongside the target's tooltip and the board export:
 
@@ -482,7 +484,7 @@ transitions somewhere that reaches you when you are not.
 WebhookEnabled=true
 WebhookUrl=https://hooks.example.com/abc      ; POSTs JSON; ntfy, Home Assistant, Discord, Slack
 MinIntervalSeconds=60                          ; suppress repeat alerts per target; 0 disables
-NotifyOnRecovery=true
+NotifyEvents=Down,Recovered,Certificate        ; which events are sent; see below
 
 EmailEnabled=false
 SmtpHost=smtp.example.com
@@ -533,6 +535,24 @@ said it could not deliver".
 Closing the window hides to the tray; **Exit** is on the tray menu. Notifications fire only on
 transitions (down / recovered with duration), never on individual failed probes, and each one
 replaces the last rather than stacking up a transcript of how you got here.
+
+### Choosing notifications
+
+**Settings → Notifications** has a switch for each event, in two columns: **Desktop** (the popup on
+this PC) and **Webhook / email** (the `[Alerts]` sinks, once one is set up).
+
+| Event | Raised when | Default |
+|---|---|---|
+| Host down | a target fails `FailuresBeforeDown` probes in a row | on |
+| Host recovered | a down target answers again | on |
+| Degraded | a target crosses its latency or loss threshold while still replying | off |
+| Back to normal | a degraded target is within its thresholds again | off |
+| Certificate expiring | an HTTPS target's certificate is within `CertWarnDays` of expiry | off |
+
+The two columns are independent on purpose: a certificate warning by email and never as a popup is a
+reasonable choice, and so is the reverse. In the file they are `NotifyEvents` under `[Settings]`
+(desktop) and under `[Alerts]`, for example `NotifyEvents=Down,Recovered,Certificate`, or `None`.
+A board saved by an earlier version keeps the choices its old switches made.
 
 **Start with Windows** is in the ⚙ menu — a per-user `HKCU\...\Run` entry, so no elevation and no
 scheduled task. It launches with `--minimized`, straight to the tray. A monitor you have to
