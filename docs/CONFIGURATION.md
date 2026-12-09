@@ -65,8 +65,9 @@ Global defaults. Every numeric probe setting can be overridden per target.
 | `FailuresBeforeDown` | `3` | 1 – 100 | Consecutive failures before a target is declared down |
 | `FailuresBeforeReresolve` | `3` | 1 – 100 | Consecutive failures before the name is re-resolved ahead of the DNS TTL |
 | `ResumeSettleMs` | `5000` | 0 – 120 000 | Grace after wake before probing resumes |
-| `NotifyOnChange` | `true` | | Desktop notification on down/recovered |
-| `NotifyOnDegraded` | `false` | | Desktop notification on entering/leaving degraded |
+| `NotifyEvents` | `Down,Recovered` | `None`, or any of `Down`, `Recovered`, `Degraded`, `Normal`, `Certificate` | Events that raise a desktop notification. Since 1.14; when absent, derived from the two keys below |
+| `NotifyOnChange` | `true` | | *Before 1.14.* `false` meant no desktop notifications at all. Still written, as `NotifyEvents` is not `None`, for older copies |
+| `NotifyOnDegraded` | `false` | | *Before 1.14.* Degraded, back to normal **and** certificate. Still written, as `NotifyEvents` includes `Degraded` or `Certificate` |
 | `LogEnabled` | `true` | | Write the transition CSV |
 | `LogPath` | `pingboard-events.csv` | | Transition CSV; relative paths resolve beside the `.ini` |
 | `OutageLogEnabled` | `true` | | Persist outages to `<board>.outages.csv` |
@@ -171,8 +172,9 @@ on load rather than left silently broken.
 | `SmtpPassword` | *(empty)* | | **DPAPI-encrypted** |
 | `EmailFrom`, `EmailTo` | *(empty)* | | Both required for the sink to stay enabled |
 | `MinIntervalSeconds` | `60` | 0 – 86 400 | Suppresses repeat alerts **for the same target** within this window, so a flapping host does not fill an inbox. `0` disables the suppression |
-| `NotifyOnRecovery` | `true` | | |
-| `NotifyOnDegraded` | `false` | | |
+| `NotifyEvents` | `Down,Recovered` | as in `[Settings]` | Events sent by webhook and email, independent of the desktop set. Since 1.14; when absent, derived from the two keys below |
+| `NotifyOnRecovery` | `true` | | *Before 1.14.* Recovered, and back to normal. Still written for older copies |
+| `NotifyOnDegraded` | `false` | | *Before 1.14.* Degraded, back to normal and certificate. Still written for older copies |
 | `TimeoutMs` | `10000` | 1000 – 120 000 | Per-delivery timeout |
 
 **Secrets.** `WebhookAuthorization` and `SmtpPassword` are stored as `dpapi:<base64>`, encrypted to

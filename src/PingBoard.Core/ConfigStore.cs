@@ -30,6 +30,12 @@ public static class ConfigStore
 {
     public const string SettingsSection = "Settings";
     public const string AlertsSection = "Alerts";
+
+    /// <summary>The 1.14 key, in both [Settings] (desktop) and [Alerts] (webhook and email).</summary>
+    public const string NotifyEventsKey = "NotifyEvents";
+    private const string LegacyNotifyOnChange = "NotifyOnChange";
+    private const string LegacyNotifyOnDegraded = "NotifyOnDegraded";
+    private const string LegacyNotifyOnRecovery = "NotifyOnRecovery";
     public const string TargetPrefix = "Target:";
     public const string TabPrefix = "Tab:";
     public const string SitePrefix = "Site:";
@@ -59,7 +65,6 @@ public static class ConfigStore
             settings.PreferIPv4 = s.GetBool(nameof(Settings.PreferIPv4), settings.PreferIPv4);
             settings.DnsCacheSeconds = s.GetInt(nameof(Settings.DnsCacheSeconds), settings.DnsCacheSeconds);
             settings.MaxConcurrent = s.GetInt(nameof(Settings.MaxConcurrent), settings.MaxConcurrent);
-            settings.NotifyOnChange = s.GetBool(nameof(Settings.NotifyOnChange), settings.NotifyOnChange);
             settings.FailuresBeforeDown = s.GetInt(nameof(Settings.FailuresBeforeDown), settings.FailuresBeforeDown);
             settings.FailuresBeforeReresolve =
                 s.GetInt(nameof(Settings.FailuresBeforeReresolve), settings.FailuresBeforeReresolve);
@@ -72,7 +77,9 @@ public static class ConfigStore
             settings.DegradedLatencyMs = s.GetInt(nameof(Settings.DegradedLatencyMs), settings.DegradedLatencyMs);
             settings.DegradedLossPercent = s.GetDouble(nameof(Settings.DegradedLossPercent), settings.DegradedLossPercent);
             settings.DegradedSamples = s.GetInt(nameof(Settings.DegradedSamples), settings.DegradedSamples);
-            settings.NotifyOnDegraded = s.GetBool(nameof(Settings.NotifyOnDegraded), settings.NotifyOnDegraded);
+            // NotifyEvents from 1.14; before that, a master switch and a degraded one.
+            settings.DesktopEvents = NotifyPolicy.Parse(s.Get(NotifyEventsKey))
+                ?? NotifyPolicy.FromLegacyDesktop(s.GetBool(LegacyNotifyOnChange, true), s.GetBool(LegacyNotifyOnDegraded, false));
             settings.OutageLogEnabled = s.GetBool(nameof(Settings.OutageLogEnabled), settings.OutageLogEnabled);
             settings.CertCheckHours = s.GetInt(nameof(Settings.CertCheckHours), settings.CertCheckHours);
             settings.CertWarnDays = s.GetInt(nameof(Settings.CertWarnDays), settings.CertWarnDays);
@@ -97,8 +104,8 @@ public static class ConfigStore
             alerts.EmailFrom = a.GetString(nameof(AlertSettings.EmailFrom), "");
             alerts.EmailTo = a.GetString(nameof(AlertSettings.EmailTo), "");
             alerts.MinIntervalSeconds = a.GetInt(nameof(AlertSettings.MinIntervalSeconds), alerts.MinIntervalSeconds);
-            alerts.NotifyOnRecovery = a.GetBool(nameof(AlertSettings.NotifyOnRecovery), true);
-            alerts.NotifyOnDegraded = a.GetBool(nameof(AlertSettings.NotifyOnDegraded), false);
+            alerts.Events = NotifyPolicy.Parse(a.Get(NotifyEventsKey))
+                ?? NotifyPolicy.FromLegacyRemote(a.GetBool(LegacyNotifyOnRecovery, true), a.GetBool(LegacyNotifyOnDegraded, false));
             alerts.TimeoutMs = a.GetInt(nameof(AlertSettings.TimeoutMs), alerts.TimeoutMs);
         }
 
@@ -391,8 +398,11 @@ public static class ConfigStore
         section.Set(nameof(AlertSettings.EmailFrom), alerts.EmailFrom);
         section.Set(nameof(AlertSettings.EmailTo), alerts.EmailTo);
         section.Set(nameof(AlertSettings.MinIntervalSeconds), alerts.MinIntervalSeconds);
-        section.Set(nameof(AlertSettings.NotifyOnRecovery), alerts.NotifyOnRecovery);
-        section.Set(nameof(AlertSettings.NotifyOnDegraded), alerts.NotifyOnDegraded);
+        section.Set(NotifyEventsKey, NotifyPolicy.Format(alerts.Events));
+        // The pre-1.14 keys too, as near as they can say it, so a board opened by an older copy
+        // (a downgrade, or a second machine not yet updated) keeps roughly the same alerts.
+        section.Set(LegacyNotifyOnRecovery, (alerts.Events & NotifyEvents.Recovered) != 0);
+        section.Set(LegacyNotifyOnDegraded, (alerts.Events & (NotifyEvents.Degraded | NotifyEvents.Certificate)) != 0);
         section.Set(nameof(AlertSettings.TimeoutMs), alerts.TimeoutMs);
     }
 
@@ -427,7 +437,8 @@ public static class ConfigStore
         s.Set(nameof(Settings.PreferIPv4), settings.PreferIPv4);
         s.Set(nameof(Settings.DnsCacheSeconds), settings.DnsCacheSeconds);
         s.Set(nameof(Settings.MaxConcurrent), settings.MaxConcurrent);
-        s.Set(nameof(Settings.NotifyOnChange), settings.NotifyOnChange);
+        s.Set(NotifyEventsKey, NotifyPolicy.Format(settings.DesktopEvents));
+        s.Set(LegacyNotifyOnChange, settings.DesktopEvents != NotifyEvents.None);
         s.Set(nameof(Settings.FailuresBeforeDown), settings.FailuresBeforeDown);
         s.Set(nameof(Settings.FailuresBeforeReresolve), settings.FailuresBeforeReresolve);
         s.Set(nameof(Settings.LogEnabled), settings.LogEnabled);
@@ -439,7 +450,7 @@ public static class ConfigStore
         s.Set(nameof(Settings.DegradedLatencyMs), settings.DegradedLatencyMs);
         s.Set(nameof(Settings.DegradedLossPercent), settings.DegradedLossPercent);
         s.Set(nameof(Settings.DegradedSamples), settings.DegradedSamples);
-        s.Set(nameof(Settings.NotifyOnDegraded), settings.NotifyOnDegraded);
+        s.Set(LegacyNotifyOnDegraded, (settings.DesktopEvents & (NotifyEvents.Degraded | NotifyEvents.Certificate)) != 0);
         s.Set(nameof(Settings.OutageLogEnabled), settings.OutageLogEnabled);
         s.Set(nameof(Settings.CertCheckHours), settings.CertCheckHours);
         s.Set(nameof(Settings.CertWarnDays), settings.CertWarnDays);

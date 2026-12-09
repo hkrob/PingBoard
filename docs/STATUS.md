@@ -15,7 +15,9 @@ The feature set is described in the [README](../README.md): ICMP/TCP/HTTP(S) pro
 tags with saved views, maintenance windows, degraded state, certificate expiry, rolling and
 long-run availability, failure traces, the outage log, CSV export, webhook and email alerts, the
 tray, autostart, a self-updating per-user installer, and thirty days of hourly latency history
-with a 24h/7d/30d graph and an Hourly export. Nothing in that list is stubbed.
+with a 24h/7d/30d graph and an Hourly export, and a per-event choice of notifications (down,
+recovered, degraded, back to normal, certificate expiring) for the desktop and for webhook/email
+separately. Nothing in that list is stubbed.
 
 ## Verified by automation
 
@@ -34,6 +36,14 @@ with a 24h/7d/30d graph and an Hourly export. Nothing in that list is stubbed.
   `LayoutCycleException` freeze) through switching and collapse/expand, a second row opened on
   Live independently, and Export → Hourly wrote the CSV through the real file picker, with an
   hour of failures exporting empty latency columns.
+- **The notification choices** (1.14): each transition maps to one event, a superseded degraded
+  episode is never announced, the `NotifyEvents` INI form round-trips (including `None`) and
+  ignores unknown names, a board saved before 1.14 loads with the choices its old switches made,
+  and the webhook dispatcher drops an event that is switched off. In the real app on a Windows 11
+  VM (UI Automation): a board saved with the old keys opened Settings showing the translated
+  choices, three boxes changed and applied wrote `NotifyEvents` plus the old keys to the board, and
+  reopening showed the saved state. **Not observed end to end:** a desktop popup actually firing or
+  staying silent per event (the decision is one call to the tested `NotifyPolicy.Allows`).
 - **Suspend/resume logic** — that counters freeze, failure streaks clear, nothing is announced while
   suspended, an outage announced before sleep stays open, and a recovery is alerted on wake.
 - **Every announced episode closes** — a recovery inside a maintenance window or a muted tab, a

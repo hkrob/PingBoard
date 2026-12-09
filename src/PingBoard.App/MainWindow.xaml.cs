@@ -522,16 +522,11 @@ public sealed partial class MainWindow : Window
 
     private void OnTransition(StateTransition transition)
     {
-        if (!Vm.Settings.NotifyOnChange) return;
-
-        // Soft transitions are opt-in and off by default. A host that is merely slow is a thing to
-        // notice on the board, not a thing to be interrupted by — and the outage log records it
-        // either way, so nothing is lost by staying quiet.
-        if (transition.Kind != TransitionKind.Hard && !Vm.Settings.NotifyOnDegraded) return;
-
-        // A degraded episode closed by an outage: recorded for the log, and the "down" toast
-        // already covers it. See StateTransition.IsSuperseded.
-        if (transition.IsSuperseded) return;
+        // One switch per event, chosen in Settings (NotifyPolicy). Degraded and certificate
+        // events are off by default: the board and the outage log record them either way. A
+        // superseded transition (a degraded episode closed by an outage) is never announced; the
+        // "down" toast already covers it.
+        if (!NotifyPolicy.Allows(Vm.Settings.DesktopEvents, transition)) return;
 
         // Muted suppresses the popup only. Webhook and email alerting is left running on purpose:
         // it exists to reach you when you are away from this machine, and silencing it because

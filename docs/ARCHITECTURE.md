@@ -72,6 +72,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `TransitionJournal.cs` | Recent transitions in memory, paired into outages |
 | | `OutageStore.cs` | Durable outage record (`board.outages.csv`) with compaction |
 | Alerting | `Alerts.cs` | `AlertSettings` and its validation |
+| | `NotifyEvents.cs` | Which events notify, per channel: transition → event, the INI form, and reading pre-1.14 switches |
 | | `AlertDispatcher.cs` | Delivery to webhook / SMTP with per-target repeat suppression |
 | | `ProtectedValue.cs` | DPAPI wrapper for the two stored secrets |
 | Config | `Settings.cs` | Global defaults + `Validate()` clamps |

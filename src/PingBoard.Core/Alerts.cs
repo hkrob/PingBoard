@@ -44,25 +44,23 @@ public sealed class AlertSettings
     /// </summary>
     public int MinIntervalSeconds { get; set; } = 60;
 
-    /// <summary>Send an alert when the target recovers, not only when it goes down.</summary>
-    public bool NotifyOnRecovery { get; set; } = true;
-
     /// <summary>
-    /// Send webhook and email for degraded and certificate events too.
+    /// Which events are sent by webhook and email. Separate from the desktop set on purpose.
     /// <para>
-    /// Off by default, and separately from the desktop toggle. A notification on this machine is
-    /// glanceable and costs a second; an email or a webhook usually ends up in a channel someone is
-    /// on call for, and "this link is slower than you told me to expect" does not warrant that
-    /// until the user has said it does.
+    /// Degraded and certificate events are off by default, whatever the desktop set says. A
+    /// notification on this machine is glanceable and costs a second; an email or a webhook usually
+    /// ends up in a channel someone is on call for, and "this link is slower than you told me to
+    /// expect" does not warrant that until the user has said it does.
     /// </para>
     /// </summary>
-    public bool NotifyOnDegraded { get; set; }
+    public NotifyEvents Events { get; set; } = NotifyEvents.Default;
 
     public int TimeoutMs { get; set; } = 10_000;
 
     /// <summary>Clamps every value into a sane range. Applied after loading a hand-edited file.</summary>
     public void Validate()
     {
+        Events &= NotifyEvents.All;
         SmtpPort = Math.Clamp(SmtpPort, 1, 65535);
         MinIntervalSeconds = Math.Clamp(MinIntervalSeconds, 0, 86_400);
         TimeoutMs = Math.Clamp(TimeoutMs, 1000, 120_000);

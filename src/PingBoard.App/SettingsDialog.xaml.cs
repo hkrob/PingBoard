@@ -33,8 +33,7 @@ public sealed partial class SettingsDialog : ContentDialog
         CertCheckBox.Value = current.CertCheckHours;
 
         PreferIPv4Check.IsChecked = current.PreferIPv4;
-        NotifyCheck.IsChecked = current.NotifyOnChange;
-        NotifyDegradedCheck.IsChecked = current.NotifyOnDegraded;
+        ShowEvents(current.DesktopEvents, desktop: true);
         LogCheck.IsChecked = current.LogEnabled;
         OutageLogCheck.IsChecked = current.OutageLogEnabled;
         LogPathBox.Text = current.LogPath;
@@ -73,8 +72,31 @@ public sealed partial class SettingsDialog : ContentDialog
         EmailToBox.Text = alerts.EmailTo;
 
         MinIntervalBox.Value = alerts.MinIntervalSeconds;
-        NotifyRecoveryCheck.IsChecked = alerts.NotifyOnRecovery;
-        NotifyDegradedRemoteCheck.IsChecked = alerts.NotifyOnDegraded;
+        ShowEvents(alerts.Events, desktop: false);
+    }
+
+    /// <summary>The notification grid's rows: each event with its desktop and webhook/email box.</summary>
+    private (NotifyEvents Event, CheckBox Desktop, CheckBox Remote)[] EventRows =>
+    [
+        (NotifyEvents.Down, DesktopDownCheck, RemoteDownCheck),
+        (NotifyEvents.Recovered, DesktopRecoveredCheck, RemoteRecoveredCheck),
+        (NotifyEvents.Degraded, DesktopDegradedCheck, RemoteDegradedCheck),
+        (NotifyEvents.Normal, DesktopNormalCheck, RemoteNormalCheck),
+        (NotifyEvents.Certificate, DesktopCertificateCheck, RemoteCertificateCheck),
+    ];
+
+    private void ShowEvents(NotifyEvents events, bool desktop)
+    {
+        foreach (var (e, d, r) in EventRows)
+            (desktop ? d : r).IsChecked = (events & e) != 0;
+    }
+
+    private NotifyEvents ReadEvents(bool desktop)
+    {
+        var events = NotifyEvents.None;
+        foreach (var (e, d, r) in EventRows)
+            if ((desktop ? d : r).IsChecked == true) events |= e;
+        return events;
     }
 
     private AlertSettings BuildAlerts(AlertSettings current)
@@ -95,8 +117,7 @@ public sealed partial class SettingsDialog : ContentDialog
         alerts.EmailTo = EmailToBox.Text.Trim();
 
         alerts.MinIntervalSeconds = Read(MinIntervalBox, current.MinIntervalSeconds);
-        alerts.NotifyOnRecovery = NotifyRecoveryCheck.IsChecked == true;
-        alerts.NotifyOnDegraded = NotifyDegradedRemoteCheck.IsChecked == true;
+        alerts.Events = ReadEvents(desktop: false);
 
         // Validate clamps the numbers and switches off any sink with nowhere to send, which is the
         // failure mode worth catching here: enabled, misconfigured, and silent.
@@ -163,8 +184,7 @@ public sealed partial class SettingsDialog : ContentDialog
         settings.CertCheckHours = Read(CertCheckBox, current.CertCheckHours);
 
         settings.PreferIPv4 = PreferIPv4Check.IsChecked == true;
-        settings.NotifyOnChange = NotifyCheck.IsChecked == true;
-        settings.NotifyOnDegraded = NotifyDegradedCheck.IsChecked == true;
+        settings.DesktopEvents = ReadEvents(desktop: true);
         settings.LogEnabled = LogCheck.IsChecked == true;
         settings.OutageLogEnabled = OutageLogCheck.IsChecked == true;
 

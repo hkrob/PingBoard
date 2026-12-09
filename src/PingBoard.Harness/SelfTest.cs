@@ -31,6 +31,7 @@ internal static class SelfTest
             AvailabilityOverDays();
             LatencyOverDays(scratch);
             RowMenuDecisions();
+            NotifyEventChoices(scratch);
             RingBufferRolls();
             RingBufferIgnoresInactiveSamples();
             RingBufferTimeoutIsInvisibleToMinMax();
@@ -461,6 +462,104 @@ internal static class SelfTest
 
         target.Dispose();
         other.Dispose();
+    }
+
+    /// <summary>
+    /// The per-event notification switches: which event a transition is, the INI form, and boards
+    /// saved before 1.14, whose two or three old switches must load as the same choices.
+    /// </summary>
+    private static void NotifyEventChoices(string dir)
+    {
+        var now = DateTimeOffset.Now;
+        StateTransition T(bool up, TargetStatus status, TransitionKind kind) =>
+            new("h", up, now, TimeSpan.FromMinutes(1), status, 3, kind);
+
+        var down = T(false, TargetStatus.Timeout, TransitionKind.Hard);
+        var recovered = T(true, TargetStatus.Ok, TransitionKind.Hard);
+        var degraded = T(false, TargetStatus.Degraded, TransitionKind.Degraded);
+        var normal = T(true, TargetStatus.Ok, TransitionKind.Degraded);
+        var superseded = T(true, TargetStatus.Timeout, TransitionKind.Degraded);
+        var cert = T(false, TargetStatus.Degraded, TransitionKind.Certificate);
+
+        Check("notify: each transition maps to its own event",
+            NotifyPolicy.EventOf(down) == NotifyEvents.Down
+            && NotifyPolicy.EventOf(recovered) == NotifyEvents.Recovered
+            && NotifyPolicy.EventOf(degraded) == NotifyEvents.Degraded
+            && NotifyPolicy.EventOf(normal) == NotifyEvents.Normal
+            && NotifyPolicy.EventOf(cert) == NotifyEvents.Certificate);
+        Check("notify: a superseded degraded episode is never announced, even with everything on",
+            !NotifyPolicy.Allows(NotifyEvents.All, superseded));
+        Check("notify: certificate alone is not tied to degraded",
+            NotifyPolicy.Allows(NotifyEvents.Certificate, cert) && !NotifyPolicy.Allows(NotifyEvents.Certificate, degraded));
+        Check("notify: recovered can be off while down is on",
+            NotifyPolicy.Allows(NotifyEvents.Down, down) && !NotifyPolicy.Allows(NotifyEvents.Down, recovered));
+        Check("notify: None announces nothing",
+            !NotifyPolicy.Allows(NotifyEvents.None, down) && !NotifyPolicy.Allows(NotifyEvents.None, cert));
+        Check("notify: defaults are outages only, for both channels",
+            new Settings().DesktopEvents == (NotifyEvents.Down | NotifyEvents.Recovered)
+            && new AlertSettings().Events == (NotifyEvents.Down | NotifyEvents.Recovered));
+
+        Check("notify: ini form round-trips",
+            NotifyPolicy.Parse(NotifyPolicy.Format(NotifyEvents.Down | NotifyEvents.Certificate)) == (NotifyEvents.Down | NotifyEvents.Certificate)
+            && NotifyPolicy.Format(NotifyEvents.Down | NotifyEvents.Certificate) == "Down,Certificate");
+        Check("notify: None round-trips as None, not as 'unset'",
+            NotifyPolicy.Format(NotifyEvents.None) == "None" && NotifyPolicy.Parse("None") == NotifyEvents.None);
+        Check("notify: names are case-insensitive and unknown ones ignored",
+            NotifyPolicy.Parse(" down , CERTIFICATE, SomethingLater ") == (NotifyEvents.Down | NotifyEvents.Certificate));
+        Check("notify: an unreadable value falls back rather than silencing everything",
+            NotifyPolicy.Parse("rubbish") is null && NotifyPolicy.Parse("") is null);
+
+        Check("notify: legacy desktop master switch off means nothing",
+            NotifyPolicy.FromLegacyDesktop(false, true) == NotifyEvents.None);
+        Check("notify: legacy desktop default is outages only",
+            NotifyPolicy.FromLegacyDesktop(true, false) == (NotifyEvents.Down | NotifyEvents.Recovered));
+        Check("notify: legacy desktop degraded switch also covered certificates",
+            NotifyPolicy.FromLegacyDesktop(true, true) == NotifyEvents.All);
+        Check("notify: legacy remote without recovery keeps down only",
+            NotifyPolicy.FromLegacyRemote(false, false) == NotifyEvents.Down);
+        Check("notify: legacy remote recovery switch also gated back-to-normal",
+            NotifyPolicy.FromLegacyRemote(false, true) == (NotifyEvents.Down | NotifyEvents.Degraded | NotifyEvents.Certificate)
+            && NotifyPolicy.FromLegacyRemote(true, true) == NotifyEvents.All);
+
+        // Board files as a version before 1.14 wrote them.
+        var legacy = Path.Combine(dir, "notify-legacy.ini");
+        File.WriteAllText(legacy,
+            "[Settings]\nNotifyOnChange=true\nNotifyOnDegraded=true\n\n" +
+            "[Alerts]\nNotifyOnRecovery=false\nNotifyOnDegraded=true\n\n" +
+            "[Target:a]\nAddress=192.0.2.1\n");
+        var old = ConfigStore.Load(legacy);
+        Check("notify: a pre-1.14 board loads with the same choices",
+            old.Settings.DesktopEvents == NotifyEvents.All
+            && old.Alerts.Events == (NotifyEvents.Down | NotifyEvents.Degraded | NotifyEvents.Certificate));
+
+        var quiet = Path.Combine(dir, "notify-quiet.ini");
+        File.WriteAllText(quiet, "[Settings]\nNotifyOnChange=false\n\n[Target:a]\nAddress=192.0.2.1\n");
+        Check("notify: a pre-1.14 board with notifications off stays silent",
+            ConfigStore.Load(quiet).Settings.DesktopEvents == NotifyEvents.None);
+
+        // Round trip, and the new key wins over the legacy ones written beside it.
+        var path = Path.Combine(dir, "notify.ini");
+        var settings = new Settings { DesktopEvents = NotifyEvents.Certificate };
+        var alerts = new AlertSettings { Events = NotifyEvents.Down | NotifyEvents.Normal };
+        ConfigStore.Save(path, settings, [new TargetConfig { Name = "a", Address = "192.0.2.1" }], alerts);
+        var loaded = ConfigStore.Load(path);
+        Check("notify: both sets round-trip through the board file",
+            loaded.Settings.DesktopEvents == NotifyEvents.Certificate
+            && loaded.Alerts.Events == (NotifyEvents.Down | NotifyEvents.Normal));
+
+        var text = File.ReadAllText(path);
+        Check("notify: legacy keys are still written for older copies",
+            text.Contains("NotifyOnChange=true", StringComparison.Ordinal)
+            && text.Contains("NotifyEvents=Certificate", StringComparison.Ordinal));
+
+        var none = new Settings { DesktopEvents = NotifyEvents.None };
+        ConfigStore.Save(path, none, [new TargetConfig { Name = "a", Address = "192.0.2.1" }], alerts);
+        Check("notify: everything off survives a save and reload",
+            ConfigStore.Load(path).Settings.DesktopEvents == NotifyEvents.None);
+
+        var wild = new Settings { DesktopEvents = (NotifyEvents)0x7FFF };
+        wild.Validate();
+        Check("notify: undefined bits are cleared by Validate", wild.DesktopEvents == NotifyEvents.All);
     }
 
     /// <summary>
@@ -1382,6 +1481,14 @@ internal static class SelfTest
         Check("alerts: a usable webhook url stays enabled", settings.WebhookEnabled);
 
         var dispatcher = new AlertDispatcher(settings);
+
+        // Certificate events are off in the default set, so this one must never be sent. The
+        // listener takes the first request only: if the filter failed, that request would be this
+        // certificate warning rather than the outage below.
+        dispatcher.Enqueue(
+            new StateTransition("tls", Up: false, DateTimeOffset.Now, TimeSpan.FromDays(5), TargetStatus.Degraded, 14,
+                                TransitionKind.Certificate),
+            "192.0.2.2");
         dispatcher.Enqueue(
             new StateTransition("gateway", Up: false, DateTimeOffset.Now, TimeSpan.Zero, TargetStatus.Timeout, 3),
             "192.0.2.1");
@@ -1389,6 +1496,7 @@ internal static class SelfTest
         Check("alerts: webhook actually delivered", arrived.Wait(TimeSpan.FromSeconds(10)));
         Check("alerts: payload names the target", Contains(body, "\"target\":\"gateway\""));
         Check("alerts: payload carries the event", Contains(body, "\"event\":\"down\""));
+        Check("alerts: an event switched off is not sent", !Contains(body, "cert_expiring"));
         Check("alerts: payload carries the probed address", Contains(body, "192.0.2.1"));
         Check("alerts: payload carries a human summary", Contains(body, "\"text\":\""));
 
@@ -1472,7 +1580,7 @@ internal static class SelfTest
             WebhookUrl = "https://hooks.example.com/abc",
             SmtpPassword = "s3cret-password",
             MinIntervalSeconds = 120,
-            NotifyOnRecovery = false,
+            Events = NotifyEvents.Down | NotifyEvents.Certificate,
         };
 
         ConfigStore.Save(path, new Settings(), targets, alerts);
@@ -1480,7 +1588,7 @@ internal static class SelfTest
 
         Check("alerts: config round-trips", loaded.Alerts.WebhookUrl == "https://hooks.example.com/abc"
                                             && loaded.Alerts.MinIntervalSeconds == 120
-                                            && !loaded.Alerts.NotifyOnRecovery);
+                                            && loaded.Alerts.Events == (NotifyEvents.Down | NotifyEvents.Certificate));
 
         Check("alerts: password never hits the file in the clear",
             !File.ReadAllText(path).Contains("s3cret-password", StringComparison.Ordinal));
@@ -2924,7 +3032,8 @@ internal static class SelfTest
 
         // Soft transitions are opt-in for remote sinks, and both halves must be gated together.
         var off = new AlertSettings { WebhookEnabled = true, WebhookUrl = "https://example.invalid/x" };
-        Check("alerts: degraded is off by default for webhook and email", !off.NotifyOnDegraded);
+        Check("alerts: degraded is off by default for webhook and email",
+            (off.Events & (NotifyEvents.Degraded | NotifyEvents.Normal | NotifyEvents.Certificate)) == 0);
 
         var hard = AlertPayload.From(
             new StateTransition("wan", false, now, TimeSpan.Zero, TargetStatus.Timeout, 3), "1.1.1.1");
