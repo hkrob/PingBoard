@@ -43,6 +43,15 @@ namespace PingBoard.App.Controls;
 /// p95 in the period rather than the highest maximum — one 2-second spike would otherwise flatten
 /// a month of 10 ms bars into the axis — so a maximum above it draws its tick at the top edge.
 /// </para>
+/// <para>
+/// <b>Outage shading.</b> In the long-range views each of the host's recorded outages
+/// (<see cref="TargetRow.Outages"/>) is a translucent band behind the bars over the time it
+/// covered — the failure colour for an outage, the degraded colour for a degraded period — with
+/// its start, end and duration as a tooltip. The live view has none: its bars already show every
+/// failed probe in red. The band shapes are fixed children created before the bars, so they paint
+/// underneath them; a band is at least two pixels wide, so a 40-second outage on a 30-day view
+/// still shows.
+/// </para>
 /// </summary>
 public sealed partial class LatencyGraph : Panel
 {
@@ -88,6 +97,11 @@ public sealed partial class LatencyGraph : Panel
     private readonly TextBlock _labelMin = NewLabel();
     private readonly TextBlock _caption = new() { FontSize = 10, Opacity = 0.5 };
 
+    /// <summary>Outage bands, behind everything else; see the class remarks.</summary>
+    private readonly Rectangle[] _bandShapes = new Rectangle[OutageHistory.MaxBands];
+    private readonly string?[] _bandTips = new string?[OutageHistory.MaxBands];
+    private IReadOnlyList<OutageBand> _bands = [];
+
     private readonly int _fixedChildren;
 
     private ProbeResult[] _history = [];
@@ -105,6 +119,12 @@ public sealed partial class LatencyGraph : Panel
 
     public LatencyGraph()
     {
+        for (var i = 0; i < _bandShapes.Length; i++)
+        {
+            _bandShapes[i] = new Rectangle();
+            Children.Add(_bandShapes[i]);
+        }
+
         Children.Add(_gridMax);
         Children.Add(_gridAvg);
         Children.Add(_gridMin);
@@ -143,6 +163,16 @@ public sealed partial class LatencyGraph : Panel
     {
         get => (int)GetValue(RangeProperty);
         set => SetValue(RangeProperty, value);
+    }
+
+    /// <summary>Bound to <see cref="TargetRow.OutageVersion"/>: new outages redraw the shading at once.</summary>
+    public static readonly DependencyProperty OutageVersionProperty = DependencyProperty.Register(
+        nameof(OutageVersion), typeof(int), typeof(LatencyGraph), new PropertyMetadata(0, OnChanged));
+
+    public int OutageVersion
+    {
+        get => (int)GetValue(OutageVersionProperty);
+        set => SetValue(OutageVersionProperty, value);
     }
 
     private int CurrentRange => Math.Clamp(Range, 0, Ranges.Length - 1);
@@ -201,6 +231,7 @@ public sealed partial class LatencyGraph : Panel
     private void RecomputeLive()
     {
         _buckets = [];
+        _bands = [];
         _history = Row?.Target.RecentHistory(MaxBars) ?? [];
 
         var peak = 1;
@@ -240,6 +271,16 @@ public sealed partial class LatencyGraph : Panel
         var now = DateTimeOffset.Now;
 
         _buckets = log?.Series(hours, group, now) ?? [];
+        _bands = Row is { Outages.Count: > 0 } row ? OutageHistory.Bands(row.Outages, hours, now) : [];
+
+        // Tooltips are set here, outside layout, and only when the text changed.
+        for (var i = 0; i < _bandShapes.Length; i++)
+        {
+            var tip = i < _bands.Count ? _bands[i].Text : null;
+            if (tip == _bandTips[i]) continue;
+            _bandTips[i] = tip;
+            ToolTipService.SetToolTip(_bandShapes[i], tip);
+        }
         var whole = log?.Series(hours, hours, now) is [var only] ? only : default;
 
         var scale = 1;
@@ -278,6 +319,17 @@ public sealed partial class LatencyGraph : Panel
             ? Math.Min(_buckets.Length, pool / ShapesPerBucket)
             : Math.Min(_history.Length, pool);
 
+        // An empty period can still have outages to show (the whole span may be one), so the
+        // bands are drawn whenever there is room, bars or not.
+        if (plotWidth > 8 && finalSize.Height > PadTop + PadBottom && bars == 0 && _bands.Count > 0)
+        {
+            foreach (var child in Children) child.Arrange(new Rect(0, 0, 0, 0));
+            ArrangeBands(PadTop, finalSize.Height - PadTop - PadBottom, plotWidth);
+            _caption.Arrange(new Rect(Gutter, finalSize.Height - LabelHeight,
+                                      Math.Max(0, finalSize.Width - Gutter), LabelHeight));
+            return finalSize;
+        }
+
         if (plotWidth <= 8 || finalSize.Height <= PadTop + PadBottom || bars == 0)
         {
             foreach (var child in Children) child.Arrange(new Rect(0, 0, 0, 0));
@@ -314,6 +366,8 @@ public sealed partial class LatencyGraph : Panel
 
         var slot = plotWidth / bars;
         var barWidth = Math.Max(1.0, slot - 0.5);
+
+        ArrangeBands(plotTop, plotHeight, plotWidth);
 
         if (spanMode)
         {
@@ -425,6 +479,32 @@ public sealed partial class LatencyGraph : Panel
 
         for (var i = _fixedChildren + bars * ShapesPerBucket; i < Children.Count; i++)
             Children[i].Arrange(new Rect(0, 0, 0, 0));
+    }
+
+    /// <summary>Places the outage bands; unused band shapes collapse to nothing.</summary>
+    private void ArrangeBands(double top, double height, double plotWidth)
+    {
+        var badBrush = BoardPalette.Resolve("SparkBadBrush", Colors.IndianRed);
+        var degradedBrush = BoardPalette.Resolve("StatusDegradedBrush", Colors.SkyBlue);
+
+        for (var i = 0; i < _bandShapes.Length; i++)
+        {
+            var shape = _bandShapes[i];
+            if (i >= _bands.Count)
+            {
+                shape.Arrange(new Rect(0, 0, 0, 0));
+                continue;
+            }
+
+            var band = _bands[i];
+            var x = Gutter + band.From * plotWidth;
+            var width = Math.Max(2.0, (band.To - band.From) * plotWidth);
+            if (x + width > Gutter + plotWidth) x = Math.Max(Gutter, Gutter + plotWidth - width);
+
+            shape.Fill = band.Degraded ? degradedBrush : badBrush;
+            shape.Opacity = 0.35;
+            shape.Arrange(new Rect(x, top, width, height));
+        }
     }
 
     /// <param name="takenY">

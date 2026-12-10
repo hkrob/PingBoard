@@ -136,6 +136,7 @@ public sealed partial class TargetRow : ObservableObject
     public void BeginTrace()
     {
         TraceSectionVisibility = Visibility.Visible;
+        if (!IsDetailOpen) OutagesStale = true;
         DetailVisibility = Visibility.Visible;
         DetailGlyph = ChevronDown;
         TraceCaption = "Tracing…";
@@ -155,6 +156,59 @@ public sealed partial class TargetRow : ObservableObject
         TraceHops.Clear();
     }
 
+    // ------------------------------------------------------------------ outage history
+    //
+    // The host's own slice of the outage log, listed under its graph and shaded on it. Pushed in
+    // by the view model only while the row is expanded, so a collapsed board pays nothing.
+
+    /// <summary>This host's outages and degraded periods, newest first, for the graph's shading.</summary>
+    public IReadOnlyList<Outage> Outages { get; private set; } = [];
+
+    /// <summary>Bumped when <see cref="Outages"/> changes; the graph redraws its shading on it.</summary>
+    [ObservableProperty] public partial int OutageVersion { get; private set; }
+
+    [ObservableProperty] public partial string OutageCaption { get; private set; } = "";
+
+    /// <summary>"Open the outage log" — shown only when the list is cut short.</summary>
+    [ObservableProperty] public partial Visibility OutageMoreVisibility { get; private set; } = Visibility.Collapsed;
+
+    /// <summary>The latest <see cref="OutageHistory.ListLimit"/> as lines.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<string> OutageLines { get; } = [];
+
+    /// <summary>
+    /// True until the view model has pushed this row's history since it was last expanded, so a
+    /// row that has just been opened is filled on the next tick rather than at the next periodic
+    /// pass.
+    /// </summary>
+    public bool OutagesStale { get; private set; } = true;
+
+    /// <summary>
+    /// Takes this host's outages (newest first). Rebuilds the list only when a line changed — an
+    /// ongoing outage's "so far" does, every refresh pass — so an unchanged history does not churn
+    /// the collection.
+    /// </summary>
+    public void SetOutages(IReadOnlyList<Outage> mine, DateTimeOffset now)
+    {
+        OutagesStale = false;
+
+        var lines = new List<string>(Math.Min(mine.Count, OutageHistory.ListLimit));
+        for (var i = 0; i < mine.Count && i < OutageHistory.ListLimit; i++)
+            lines.Add(OutageHistory.Line(mine[i], now));
+
+        OutageCaption = OutageHistory.Caption(mine.Count);
+        OutageMoreVisibility = mine.Count > OutageHistory.ListLimit ? Visibility.Visible : Visibility.Collapsed;
+
+        var same = mine.Count == Outages.Count && lines.Count == OutageLines.Count;
+        for (var i = 0; same && i < lines.Count; i++) same = lines[i] == OutageLines[i];
+        for (var i = 0; same && i < mine.Count; i++) same = mine[i] == Outages[i];
+        if (same) return;
+
+        Outages = mine;
+        OutageLines.Clear();
+        foreach (var line in lines) OutageLines.Add(line);
+        OutageVersion++;
+    }
+
     public void ToggleDetail() => SetDetail(!IsDetailOpen);
 
     public bool IsDetailOpen => DetailVisibility == Visibility.Visible;
@@ -162,6 +216,7 @@ public sealed partial class TargetRow : ObservableObject
     /// <summary>Opens or closes the nested graph area; used when several rows move together.</summary>
     public void SetDetail(bool open)
     {
+        if (open && !IsDetailOpen) OutagesStale = true;
         DetailVisibility = open ? Visibility.Visible : Visibility.Collapsed;
         DetailGlyph = open ? ChevronDown : ChevronRight;
     }
