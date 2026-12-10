@@ -71,6 +71,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | Records | `TransitionLog.cs` | Size-rotated CSV of transitions, plus the `.traces.txt` sibling |
 | | `TransitionJournal.cs` | Recent transitions in memory, paired into outages |
 | | `OutageStore.cs` | Durable outage record (`board.outages.csv`) with compaction |
+| | `OutageHistory.cs` | One host's slice of the outage log for its expanded row: the list lines and the graph's shading bands |
 | Alerting | `Alerts.cs` | `AlertSettings` and its validation |
 | | `NotifyEvents.cs` | Which events notify, per channel: transition → event, the INI form, and reading pre-1.14 switches |
 | | `AlertDispatcher.cs` | Delivery to webhook / SMTP with per-target repeat suppression |

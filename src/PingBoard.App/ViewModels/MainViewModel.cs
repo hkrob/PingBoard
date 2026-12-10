@@ -386,7 +386,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void RefreshRows()
     {
         if (_boardVisible)
+        {
             foreach (var row in Rows) row.Refresh(_settings.CertWarnDays, row.Target.TimeoutMsFrom(_settings), _sites);
+            RefreshOutageHistory();
+        }
 
         var up = 0;
         var down = 0;
@@ -452,6 +455,41 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     public TransitionJournal Journal { get; } = new();
 
+    /// <summary>Set from the transition thread when the journal gains an entry.</summary>
+    private volatile bool _outageHistoryDirty = true;
+    private long _outageHistoryAt;
+
+    /// <summary>
+    /// How often an expanded row's history is re-read with nothing new recorded: often enough for
+    /// an ongoing outage's "so far" to move, rarely enough not to rebuild lists at the 4 Hz refresh.
+    /// </summary>
+    private const long OutageHistoryRefreshMs = 30_000;
+
+    /// <summary>
+    /// Pushes each expanded row its own outage history. Only expanded rows, and only when the
+    /// journal changed, a row was just opened, or the periodic interval passed.
+    /// </summary>
+    private void RefreshOutageHistory()
+    {
+        var periodic = Environment.TickCount64 - _outageHistoryAt >= OutageHistoryRefreshMs;
+        // Cleared before the journal is read, so a transition landing during this pass marks the
+        // next one rather than being lost.
+        var dirty = _outageHistoryDirty;
+        if (dirty) _outageHistoryDirty = false;
+
+        IReadOnlyList<Outage>? all = null;
+        var now = DateTimeOffset.Now;
+
+        foreach (var row in Rows)
+        {
+            if (!row.IsDetailOpen || !(dirty || periodic || row.OutagesStale)) continue;
+            all ??= Journal.Outages(now);
+            row.SetOutages(OutageHistory.ForTarget(all, row.Name), now);
+        }
+
+        if (dirty || periodic) _outageHistoryAt = Environment.TickCount64;
+    }
+
     /// <summary>Recorded outages, newest first.</summary>
     public IReadOnlyList<Outage> Outages() => Journal.Outages(DateTimeOffset.Now);
 
@@ -464,6 +502,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         Journal.Clear();
         _outages?.Rewrite([]);
+        _outageHistoryDirty = true;
     }
 
     public string ExportOutages() => Export.Outages(Outages());
@@ -479,6 +518,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _countersDirty = true;
         _log?.Write(transition);
         Journal.Add(transition);
+        _outageHistoryDirty = true;
 
         // Appended one line at a time rather than rewritten, so a power cut costs the last
         // transition instead of the whole file. Compaction happens when the file has grown past
@@ -1229,6 +1269,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     private void CloseOutagesFor(string targetName)
     {
+        _outageHistoryDirty = true;
         var closing = Journal.CloseOpen(targetName, DateTimeOffset.Now);
         if (_outages is null) return;
 

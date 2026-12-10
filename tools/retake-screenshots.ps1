@@ -9,11 +9,13 @@
     board-dark.png    the board                                   (real probes)
     board-menu.png    the right-click menu on a row               (real probes)
     board-matrix.png  the green-phosphor theme                    (real probes)
-    board-detail.png  one row expanded on its 7-day latency graph (SEEDED history)
+    board-detail.png  one row expanded on its 7-day latency graph
+                      and its outage history                      (SEEDED history)
 
   The 7-day graph cannot come from real probes - a demo board cannot build a week of history in a
   few minutes - so that board is given a generated 30-day history sidecar (fixed random seed, so
-  reruns draw the same shape) and the README captions it as illustrative. Everything else is real.
+  reruns draw the same shape) and a short outage log to match, and the README captions it as
+  illustrative. Everything else is real.
 
   What it protects, because launching the app rewrites state you care about:
 
@@ -159,6 +161,26 @@ function Write-SeededHistory([string]$statePath) {
         $lines.Add('Latency=' + ($lat -join ','))
     }
     [IO.File]::WriteAllLines($statePath, $lines, (New-Object Text.UTF8Encoding($false)))
+}
+
+# The outage log for the same board: an outage over the hour the history above has no replies in,
+# and two short ones in its lossy hours, so the list under the graph and the shading on it agree
+# with the bars. Format as OutageStore writes it: a down row, then the recovery carrying the
+# duration.
+function Write-SeededOutages([string]$csvPath) {
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $nowHour = [long][math]::Floor(((Get-Date) - [datetime]'1970-01-01').TotalHours)
+    $rows = New-Object System.Collections.Generic.List[string]
+    $rows.Add('when,target,kind,up,seconds,status,threshold')
+    # age in hours, minute into that hour, length in seconds, cause - oldest first
+    foreach ($o in @(@(123, 17, 120, 'Timeout'), @(60, 0, 3600, 'Timeout'), @(41, 38, 40, 'Unreachable'))) {
+        $startLocal = ([datetime]'1970-01-01').AddHours($nowHour - $o[0]).AddMinutes($o[1])
+        $start = New-Object DateTimeOffset ([DateTime]::SpecifyKind($startLocal, 'Local'))
+        $end = $start.AddSeconds($o[2])
+        $rows.Add(('{0},github.com,Hard,0,0.000,{1},3' -f $start.ToString('o', $inv), $o[3]))
+        $rows.Add(('{0},github.com,Hard,1,{1},Ok,3' -f $end.ToString('o', $inv), ([double]$o[2]).ToString('F3', $inv)))
+    }
+    [IO.File]::WriteAllLines($csvPath, $rows, (New-Object Text.UTF8Encoding($false)))
 }
 
 # ---- protect the real UI state ----------------------------------------------------------------
@@ -313,7 +335,11 @@ try {
     Write-Host "Starting a board with seeded 30-day history for the graph shot..."
     $seeded = New-DemoBoard 'seeded'
     Write-SeededHistory ([IO.Path]::ChangeExtension($seeded, '.state.ini'))
-    Start-Demo $seeded 'Dark' 650
+    Write-SeededOutages ([IO.Path]::ChangeExtension($seeded, '.outages.csv'))
+    # The demo board keeps no outage log; this copy must, or the seeded one is never read.
+    $ini = [IO.File]::ReadAllText($seeded) -replace '(?m)^OutageLogEnabled=false(?=\r?$)', 'OutageLogEnabled=true'
+    [IO.File]::WriteAllText($seeded, $ini)
+    Start-Demo $seeded 'Dark' 760
     Start-Sleep -Seconds 90
     $row = Find-Row 'github.com'
     $row.FindFirst($TS::Descendants, (ByName 'Show latency graph and path trace')).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()

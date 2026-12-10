@@ -81,7 +81,7 @@ public sealed class AvailabilityLog
     public AvailabilityLog() => Array.Fill(_hour, -1);
 
     /// <summary>Hours since the Unix epoch, in local time — the same clock the user reads.</summary>
-    private static long HourOf(DateTimeOffset when) =>
+    internal static long HourOf(DateTimeOffset when) =>
         (long)Math.Floor(when.LocalDateTime.Subtract(DateTime.UnixEpoch).TotalHours);
 
     private static int SlotOf(long hour) => (int)(((hour % MaxHours) + MaxHours) % MaxHours);
@@ -227,7 +227,7 @@ public sealed class AvailabilityLog
     }
 
     /// <summary>Local wall-clock start of an hour number, the inverse of <see cref="HourOf"/>.</summary>
-    private static DateTime StartOf(long hour) =>
+    internal static DateTime StartOf(long hour) =>
         DateTime.SpecifyKind(DateTime.UnixEpoch.AddHours(hour), DateTimeKind.Unspecified);
 
     /// <summary>

@@ -32,6 +32,7 @@ internal static class SelfTest
             LatencyOverDays(scratch);
             RowMenuDecisions();
             NotifyEventChoices(scratch);
+            OutageHistoryForHost();
             RingBufferRolls();
             RingBufferIgnoresInactiveSamples();
             RingBufferTimeoutIsInvisibleToMinMax();
@@ -462,6 +463,90 @@ internal static class SelfTest
 
         target.Dispose();
         other.Dispose();
+    }
+
+    /// <summary>
+    /// A host's own outage history under its expanded row: which outages are its, how each reads,
+    /// and where each lands on the 24h/7d/30d graph.
+    /// </summary>
+    private static void OutageHistoryForHost()
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        // Local wall-clock times, as the graph's hourly record keys them. Half past noon today, so
+        // the 24-hour window runs from 13:00 yesterday to 13:00 today.
+        var noon = new DateTimeOffset(DateTime.Today.AddHours(12).AddMinutes(30));
+        var windowStart = new DateTimeOffset(DateTime.Today.AddHours(-11));
+        Outage O(string name, DateTimeOffset start, DateTimeOffset? end, TargetStatus cause = TargetStatus.Timeout,
+                 TransitionKind kind = TransitionKind.Hard) =>
+            new(name, start, end, (end ?? start) - start, cause, kind);
+
+        var all = new[]
+        {
+            O("gw", noon.AddHours(-1), noon.AddMinutes(-20)),
+            O("other", noon.AddHours(-2), noon.AddHours(-1.5)),
+            O("GW", noon.AddHours(-5), noon.AddHours(-4)),
+        };
+        var mine = OutageHistory.ForTarget(all, "gw");
+        Check("outage history: a host gets only its own outages, any case, newest first",
+            mine.Count == 2 && mine[0].Start == noon.AddHours(-1) && mine[1].TargetName == "GW");
+
+        var sameDay = O("gw", new DateTimeOffset(DateTime.Today.AddHours(9)), new DateTimeOffset(DateTime.Today.AddHours(9).AddMinutes(40)));
+        var expected = new DateTimeOffset(DateTime.Today.AddHours(9)).ToString("ddd d MMM HH:mm:ss", inv)
+                       + " – 09:40:00 · 40m · TIMEOUT";
+        Check("outage history: a line gives start, end, duration and cause", OutageHistory.Line(sameDay, noon, inv) == expected);
+
+        var overnight = O("gw", new DateTimeOffset(DateTime.Today.AddMinutes(-10)), new DateTimeOffset(DateTime.Today.AddMinutes(30)));
+        Check("outage history: an outage across midnight dates its end",
+            OutageHistory.Line(overnight, noon, inv).Contains(
+                " – " + new DateTimeOffset(DateTime.Today.AddMinutes(30)).ToString("ddd d MMM HH:mm:ss", inv), StringComparison.Ordinal));
+
+        var running = O("gw", noon.AddHours(-2), null);
+        Check("outage history: an ongoing outage ends 'now' and says 'so far'",
+            OutageHistory.Line(running, noon, inv).Contains(" – now · 2h 0m so far · TIMEOUT", StringComparison.Ordinal));
+
+        Check("outage history: a degraded period is labelled as one",
+            OutageHistory.Line(O("gw", noon.AddHours(-3), noon.AddHours(-2), TargetStatus.Degraded, TransitionKind.Degraded), noon, inv)
+                .EndsWith("· DEGRADED", StringComparison.Ordinal));
+        Check("outage history: a reconstructed outage says its cause is unknown",
+            OutageHistory.Line(O("gw", noon.AddHours(-3), noon.AddHours(-2), TargetStatus.Unknown), noon, inv)
+                .EndsWith("· down (cause not recorded)", StringComparison.Ordinal));
+
+        Check("outage history: the caption counts, and says when the list is cut short",
+            OutageHistory.Caption(0) == "Outage history · none recorded"
+            && OutageHistory.Caption(3) == "Outage history · 3"
+            && OutageHistory.Caption(23) == $"Outage history · latest {OutageHistory.ListLimit} of 23");
+
+        static bool Near(double a, double b) => Math.Abs(a - b) < 1e-9;
+
+        var inside = O("gw", new DateTimeOffset(DateTime.Today.AddHours(6.5)), new DateTimeOffset(DateTime.Today.AddHours(7.5)));
+        var b1 = OutageHistory.Bands([inside], 24, noon, culture: inv);
+        Check("outage history: a band sits over the hours its outage covered",
+            b1.Count == 1 && Near(b1[0].From, 17.5 / 24) && Near(b1[0].To, 18.5 / 24) && !b1[0].Degraded
+            && b1[0].Text == OutageHistory.Line(inside, noon, inv));
+
+        var straddling = O("gw", windowStart.AddHours(-6), windowStart.AddHours(4));
+        var b2 = OutageHistory.Bands([straddling], 24, noon);
+        Check("outage history: an outage that began before the window is clipped to it",
+            b2.Count == 1 && b2[0].From == 0 && Near(b2[0].To, 4.0 / 24));
+
+        var old = O("gw", windowStart.AddDays(-3), windowStart.AddDays(-2));
+        Check("outage history: an outage wholly before the window draws nothing", OutageHistory.Bands([old], 24, noon).Count == 0);
+
+        var b3 = OutageHistory.Bands([running], 24, noon);
+        Check("outage history: an ongoing outage's band runs to now",
+            b3.Count == 1 && Near(b3[0].From, 21.5 / 24) && Near(b3[0].To, 23.5 / 24));
+
+        var degraded = O("gw", noon.AddHours(-3), noon.AddHours(-2), TargetStatus.Degraded, TransitionKind.Degraded);
+        Check("outage history: a degraded band is marked degraded", OutageHistory.Bands([degraded], 24, noon) is [{ Degraded: true }]);
+
+        var many = Enumerable.Range(0, 40).Select(i => O("gw", noon.AddMinutes(-20 * i - 10), noon.AddMinutes(-20 * i - 5))).ToArray();
+        var capped = OutageHistory.Bands(many, 24, noon);
+        Check("outage history: bands are capped, keeping the newest",
+            capped.Count == OutageHistory.MaxBands && capped[0].Text == OutageHistory.Line(many[0], noon));
+
+        var week = OutageHistory.Bands([old], 24 * 7, noon);
+        Check("outage history: the same outage is inside a 7-day window", week.Count == 1 && week[0].To > week[0].From);
     }
 
     /// <summary>

@@ -28,8 +28,8 @@ the live window or the last 24 hours, 7 days or 30 days:
 ![The latency graph over seven days](docs/screenshots/board-detail.png)
 
 *This one is illustrative.* A demo board cannot build a week of history in a few minutes, so the
-7-day graph and the 30-day availability column here come from a seeded history file; the live
-columns are real.
+7-day graph, its outage history and the 30-day availability column here come from seeded history
+files; the live columns are real.
 
 There is also a terminal theme, for those who want one:
 
@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 543 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 557 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -667,6 +667,30 @@ The p95 is approximate: it is read from a fixed histogram whose bins are roughly
 above 10 ms, and reported as the upper edge of the bin it falls in, so it errs high by up to one
 step and never exceeds the observed maximum. Hours are local wall-clock hours, so the hour
 repeated when the clocks go back is merged into one bucket, as it already is for availability.
+
+### Outage history per host
+
+Under the graph, an expanded row lists that host's own outages and degraded periods, newest first:
+
+```
+Outage history · latest 10 of 13   Open the outage log
+Thu 10 Dec 04:45:45 – 04:46:25 · 40s · UNREACHABLE
+Wed 9 Dec 18:15:45 – 21:37:45 · 3h 22m · TIMEOUT
+Wed 9 Dec 03:45:45 – 04:45:45 · 1h 0m · DEGRADED
+```
+
+It shows the latest ten. When there are more, **Open the outage log** has the rest, for every
+host. An outage still running ends in `now` and its duration reads "so far". In the 24-hour,
+7-day and 30-day views, the graph shades the same periods: red for an outage and blue for a
+degraded period, with the times on hover. A band is never narrower than two pixels, so a
+40-second outage still shows on a 30-day view. The Live view needs no shading, because its bars
+already show every failed probe.
+
+It reads the outage log, so it holds what the outage log holds. That log keeps the last
+500 transitions across the whole board, and it is kept across restarts only when
+`OutageLogEnabled` is on, which is the default. A host on a quiet board keeps months of history;
+a host beside one that flaps keeps less. History is filed under the host's name, so renaming a
+host starts its list afresh, and its old outages stay in the outage log under the old name.
 
 ---
 

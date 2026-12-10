@@ -532,8 +532,32 @@
                         <controls:LatencyGraph Row="{x:Bind}"
                                                Version="{x:Bind HistoryVersion, Mode=OneWay}"
                                                Range="{x:Bind GraphRange, Mode=OneWay}"
+                                               OutageVersion="{x:Bind OutageVersion, Mode=OneWay}"
                                                Height="110"
                                                Margin="0,0,0,8" />
+
+                        <!-- This host's slice of the outage log, newest first. The long-range
+                             graph views shade the same periods. -->
+                        <StackPanel Spacing="2" Margin="46,0,0,8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="{x:Bind OutageCaption, Mode=OneWay}"
+                                           FontSize="11" Opacity="0.55" VerticalAlignment="Center" />
+                                <HyperlinkButton Content="Open the outage log"
+                                                 Visibility="{x:Bind OutageMoreVisibility, Mode=OneWay}"
+                                                 Click="OnOutageLog" FontSize="11" Padding="2,0"
+                                                 AutomationProperties.Name="Open the outage log for every outage" />
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{x:Bind OutageLines}"
+                                          AutomationProperties.Name="Outage history">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <TextBlock Text="{x:Bind}"
+                                                   FontFamily="{StaticResource NumericFont}"
+                                                   FontSize="12" Opacity="0.75" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
 
                         <StackPanel Visibility="{x:Bind TraceSectionVisibility, Mode=OneWay}" Spacing="2">
                             <TextBlock Text="{x:Bind TraceCaption, Mode=OneWay}"

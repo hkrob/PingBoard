@@ -15,7 +15,7 @@ The feature set is described in the [README](../README.md): ICMP/TCP/HTTP(S) pro
 tags with saved views, maintenance windows, degraded state, certificate expiry, rolling and
 long-run availability, failure traces, the outage log, CSV export, webhook and email alerts, the
 tray, autostart, a self-updating per-user installer, and thirty days of hourly latency history
-with a 24h/7d/30d graph and an Hourly export, and a per-event choice of notifications (down,
+with a 24h/7d/30d graph and an Hourly export, a per-host outage history (listed under the graph and shaded on it), and a per-event choice of notifications (down,
 recovered, degraded, back to normal, certificate expiring) for the desktop and for webhook/email
 separately. Nothing in that list is stubbed.
 
@@ -36,6 +36,16 @@ separately. Nothing in that list is stubbed.
   `LayoutCycleException` freeze) through switching and collapse/expand, a second row opened on
   Live independently, and Export → Hourly wrote the CSV through the real file picker, with an
   hour of failures exporting empty latency columns.
+- **Per-host outage history** (after 1.14.0): a host gets only its own outages (any case, newest first);
+  each line's start, end (dated when it crossed midnight), duration and kind, "now … so far" for
+  a running one, and "cause not recorded" for one rebuilt from its recovery alone; the caption's
+  count; and the graph bands — placed over the hours they covered, clipped at the window's start,
+  dropped when wholly outside it, running to now while ongoing, and capped keeping the newest. In
+  the real app on a Windows 11 VM (UI Automation, a demo board seeded with 13 outages for one
+  host): the expanded row listed the latest 10 with "latest 10 of 13", the link opened the outage
+  log, a collapsed row built nothing, and the 7-day view drew red and blue bands where the seeded
+  outages and degraded period were. **Not checked:** the band tooltips (UI Automation cannot read
+  them), and an ongoing line's "so far" advancing on its 30-second refresh.
 - **The notification choices** (1.14): each transition maps to one event, a superseded degraded
   episode is never announced, the `NotifyEvents` INI form round-trips (including `None`) and
   ignores unknown names, a board saved before 1.14 loads with the choices its old switches made,
