@@ -55,7 +55,7 @@ The full list, with the reason behind each, is in ARCHITECTURE.md.
 
 ## Definition of done
 
-- `dotnet build PingBoard.slnx -c Release` has 0 warnings, and the self-tests all pass.
+- `dotnet build PingBoard.slnx -c Release` has 0 warnings in CI's build log, and the self-tests all pass. A green check doesn't mean 0 warnings: CI's newer tooling reports warnings the VM build doesn't. Read the warning count in the CI build step before merging, and report the VM and CI results separately.
 - A behaviour change has a self-test for the failure it prevents.
 - The docs moved with the code: a new config key in `docs/CONFIGURATION.md`, a user-visible feature
   in the README, a new file or invariant in `docs/ARCHITECTURE.md`, a changed limitation in
