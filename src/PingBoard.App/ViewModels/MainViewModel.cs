@@ -664,12 +664,23 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Raised either side of a change to <see cref="VisibleRows"/>, so the view can carry its
+    /// selection across: a ListView deselects a row that is moved, exactly as if it were removed.
+    /// </summary>
+    public event Action? RowsRearranging;
+
+    /// <inheritdoc cref="RowsRearranging"/>
+    public event Action? RowsRearranged;
+
     private void RebuildVisibleRows()
     {
         // Changed in place, never cleared: clearing lost the selection and the scroll position, so
         // editing or pausing a host half-way down a long board jumped back to the top.
         var wanted = Rows.Where(Passes).ToList();
         var keep = wanted.ToHashSet();
+        var rearranged = !wanted.SequenceEqual(VisibleRows);
+        if (rearranged) RowsRearranging?.Invoke();
 
         for (var i = VisibleRows.Count - 1; i >= 0; i--)
             if (!keep.Contains(VisibleRows[i])) VisibleRows.RemoveAt(i);
@@ -682,6 +693,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (current < 0) VisibleRows.Insert(i, wanted[i]);
             else VisibleRows.Move(current, i);
         }
+
+        if (rearranged) RowsRearranged?.Invoke();
 
         TabStripVisibility = Tabs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         FilterActiveVisibility = FilterText.Length > 0 || StatusFilterIndex != 0
@@ -1122,8 +1135,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ordered.Sort(compare);
         if (SortDescending) ordered.Reverse();
 
-        // Move rather than clear-and-refill: clearing collapses the ListView's selection and
-        // scroll position, and forces every container to be rebuilt.
+        // Move rather than clear-and-refill, which would lose the scroll position and rebuild
+        // every container.
         for (var target = 0; target < ordered.Count; target++)
         {
             var current = Rows.IndexOf(ordered[target]);

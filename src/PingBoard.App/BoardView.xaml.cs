@@ -30,6 +30,16 @@ public sealed partial class BoardView : UserControl
         UpdateSortIndicator();
         SyncSelectionButtons();
 
+        List<TargetRow> selected = [];
+        Vm.RowsRearranging += () => selected = SelectedRows;
+        Vm.RowsRearranged += () =>
+        {
+            foreach (var row in selected)
+                if (Vm.VisibleRows.Contains(row) && !BoardList.SelectedItems.Contains(row))
+                    BoardList.SelectedItems.Add(row);
+            selected = [];
+        };
+
         // Read from the registry rather than from our own saved state: the entry can be removed
         // by another tool, or by the uninstaller, and the menu should show what is actually true.
         StartWithWindows.IsChecked = Autostart.IsEnabled;
