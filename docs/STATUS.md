@@ -71,12 +71,12 @@ separately. Nothing in that list is stubbed.
   to the hosts. In the real app on a Windows 11 VM (UI Automation): three hosts put behind a router
   from the right-click menu, the router renamed, then stopped: one outage, three rows marked with its
   name. **Not checked:** a real router failing, with hosts probed by ICMP behind it.
-- **Weekly summary** (after 1.17). By self-test: when it is due (once, caught up for three days, not
+- **Weekly summary** (1.18). By self-test: when it is due (once, caught up for three days, not
   repeated when the time is changed), its figures and wording, its size, and surviving a restart
   unsent. In the real app on a Windows 11 VM (UI Automation), against a local webhook: sent by the
   button, and by itself at the chosen hour. **Not checked:** through a real mail server, or over a
   real week.
-- **Backups** (after 1.17). By self-test: once a day, what is kept, files of other names left alone, a
+- **Backups** (1.18). By self-test: once a day, what is kept, files of other names left alone, a
   damaged one refused, a restore that fails half way undone, and one tidied away by the safety copy.
   In the real app on a Windows 11 VM (UI Automation): the daily copy was made a minute after start,
   three hosts were removed and came back with their statistics, and the outages open in the backup
