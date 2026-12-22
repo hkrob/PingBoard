@@ -35,7 +35,7 @@ public sealed partial class TargetDialog : ContentDialog
         // Same for sites, plus the abbreviation registry SelectionChanged reads from.
         foreach (var site in vm.Sites) SiteBox.Items.Add(site.Name);
 
-        BehindDialog.Fill(BehindBox, vm, editing is null ? [] : [editing.Name],
+        BehindDialog.Fill(BehindBox, vm, editing is null ? Array.Empty<string>() : new[] { editing.Name },
             (editing?.Target.Config ?? template)?.Behind ?? "");
 
         string tabText;
