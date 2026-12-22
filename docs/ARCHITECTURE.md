@@ -37,7 +37,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
                           ├─ TransitionLog      CSV of every transition (+ .traces.txt)
                           ├─ TransitionJournal  in-memory outage list, "while you were away"
                           ├─ OutageStore        board.outages.csv, survives restarts
-                          ├─ AlertDispatcher    webhook / SMTP, off the probe path
+                          ├─ AlertDispatcher    what to send; AlertOutbox sends, retries, keeps board.alerts.csv
                           └─ DispatcherQueue ─► Transition event ─► toast / tray balloon
 
  UI thread:  MainViewModel._refreshTimer (250 ms visible / 1 s hidden)
@@ -74,7 +74,8 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `OutageHistory.cs` | One host's slice of the outage log for its expanded row: the list lines and the graph's shading bands |
 | Alerting | `Alerts.cs` | `AlertSettings` and its validation |
 | | `NotifyEvents.cs` | Which events notify, per channel: transition → event, the INI form, and reading pre-1.14 switches |
-| | `AlertDispatcher.cs` | Delivery to webhook / SMTP with per-target repeat suppression |
+| | `AlertDispatcher.cs` | Which alerts to send, per-target repeat suppression, and how each channel sends |
+| | `AlertOutbox.cs` | Delivery workers, retries, and the alert history (`board.alerts.csv`) |
 | | `ProtectedValue.cs` | DPAPI wrapper for the two stored secrets |
 | Config | `Settings.cs` | Global defaults + `Validate()` clamps |
 | | `ConfigStore.cs` | `ConfigStore` (the `.ini`) and `StateStore` (the `.state.ini` sidecar) |
@@ -106,7 +107,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `Controls/BoardPalette.cs`, `Controls/BrushKeyConverter.cs` | Resolve a status *key* to a brush at bind time, so theme switches recolour live |
 | Theme | `Theme/Board.xaml`, `MatrixTheme.cs` | Light/dark/high-contrast status colours; the green-phosphor override |
 | Dialogs | `TargetDialog`, `SettingsDialog` (XAML) | The two large forms |
-| | `AddHostsDialog`, `ArrangeColumnsDialog`, `ExportDialog`, `OutageLogDialog`, `NewTabDialog`, `RenameTabDialog`, `TagFilterDialog`, `SiteFilterDialog`, `AboutDialog` | Smaller dialogs, built in code |
+| | `AddHostsDialog`, `AlertHistoryDialog`, `ArrangeColumnsDialog`, `ExportDialog`, `OutageLogDialog`, `NewTabDialog`, `RenameTabDialog`, `TagFilterDialog`, `SiteFilterDialog`, `AboutDialog` | Smaller dialogs, built in code |
 
 ### `src/PingBoard.Harness` — headless driver and tests
 
@@ -143,6 +144,7 @@ rather than per probe.
 | `board.ini` | INI | on every edit; atomic temp-file-then-rename, previous kept as `.bak` |
 | `board.state.ini` | INI; history as compact `status:rtt` pairs (timestamps dropped on purpose); `Availability` and, from 1.12, `Latency` hourly buckets | autosave + exit |
 | `board.outages.csv` | append-only CSV, rewritten when it needs compaction | on each transition |
+| `board.alerts.csv` | CSV, rewritten whole (bounded) | on each delivery attempt, by the outbox worker |
 | transition CSV (`LogPath`) | CSV, rotated by size | on each transition |
 | `ui-state.ini` | INI, per machine | when a UI preference changes |
 

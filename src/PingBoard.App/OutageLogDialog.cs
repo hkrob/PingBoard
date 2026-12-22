@@ -148,6 +148,9 @@ public static class OutageLogDialog
             CloseButtonText = "Close",
         };
 
+        // The default cap is narrower than the list, and cut off its last column.
+        dialog.Resources["ContentDialogMaxWidth"] = 760d;
+
         await dialog.ShowAsync();
     }
 
@@ -164,7 +167,7 @@ public static class OutageLogDialog
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
 
         Add(grid, 0, outage.Start.ToString("dd MMM HH:mm:ss", CultureInfo.CurrentCulture), 0.85);
         Add(grid, 1, outage.TargetName, 1.0);

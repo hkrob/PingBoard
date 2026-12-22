@@ -86,6 +86,8 @@ internal static class SelfTest
             RenameKeepsOutageHistory();
             OutageLogRejoinsItsFile();
             UnusableAlertChannelsAreExplained();
+            UndeliveredAlertsAreRetried(scratch);
+            WebhookAnswersDecideARetry();
         }
         finally
         {
@@ -3690,6 +3692,180 @@ internal static class SelfTest
         journal.Add(new("x", false, DateTimeOffset.Now, TimeSpan.Zero, TargetStatus.Degraded, 0, TransitionKind.Degraded));
         Check("close: one kind can be closed on its own",
             journal.CloseOpen("x", DateTimeOffset.Now, TransitionKind.Degraded).Count == 1 && journal.OpenOutages().Count == 1);
+    }
+
+    /// <summary>
+    /// An alert that cannot be delivered is kept and tried again. The commonest outage, the internet
+    /// link, is also what stops its own alert from leaving, and each alert used to be tried once.
+    /// </summary>
+    private static void UndeliveredAlertsAreRetried(string dir)
+    {
+        var path = Path.Combine(dir, "retry.alerts.csv");
+        var quick = new[] { TimeSpan.FromMilliseconds(60) };
+        var never = new[] { TimeSpan.FromHours(1) };
+        var now = DateTimeOffset.Now;
+
+        AlertPayload Alert(string name, string what = "down") => new(name, "192.0.2.1", what, "TIMEOUT", now, 0, 3, "pc");
+        static bool Until(Func<bool> done)
+        {
+            for (var i = 0; i < 100 && !done(); i++) Thread.Sleep(20);
+            return done();
+        }
+        static string States(AlertOutbox box) => string.Join(' ', box.Snapshot().Reverse()
+            .Select(r => $"{r.Payload.Target}/{r.Payload.Event}/{r.Channel}/{r.State}/{r.Attempts}"));
+
+        // The webhook answers on the third try; the mail server is fine throughout.
+        var log = new List<string>();
+        var webhookTries = 0;
+        var box = new AlertOutbox(null, (channel, p, _) =>
+        {
+            lock (log) log.Add($"{channel}:{p.Target}:{p.Event}");
+            return Task.FromResult(channel == AlertChannel.Webhook && ++webhookTries < 3
+                ? new SendResult("no route", Unreachable: true) : default);
+        }, _ => true, quick);
+        box.Add(Alert("a"));
+        Check("retry: a failed alert is tried until it arrives",
+            Until(() => States(box) == "a/down/Webhook/Sent/3 a/down/Email/Sent/1"));
+        Check("retry: the channel that worked is not sent it twice", log.Count(l => l.StartsWith("Email", StringComparison.Ordinal)) == 1);
+        Check("retry: nothing is reported wrong once it has arrived", box.Problem() is null);
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        // Refused outright.
+        box = new AlertOutbox(null, (_, _, _) => Task.FromResult(new SendResult("webhook returned 404", Permanent: true)),
+            c => c == AlertChannel.Webhook, quick);
+        box.Add(Alert("b"));
+        Check("retry: an alert the server refuses is not repeated", Until(() => States(box) == "b/down/Webhook/Failed/1"));
+        Thread.Sleep(150);
+        Check("retry: nor later", States(box) == "b/down/Webhook/Failed/1" && box.Problem() == "webhook returned 404");
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        // Nothing answers; the host comes back; the program is closed and started again.
+        box = new AlertOutbox(path, (_, _, _) => Task.FromResult(new SendResult("no route, \"really\"\r\nnone", Unreachable: true)),
+            c => c == AlertChannel.Webhook, never);
+        box.Add(Alert("came, back"));
+        Check("retry: a channel in trouble is reported", Until(() => box.Problem()?.StartsWith("1 alert not sent yet", StringComparison.Ordinal) == true));
+        box.Add(Alert("still-down"));
+        box.Add(Alert("removed"));
+        box.Add(Alert("came, back", "recovered"));
+        box.Forget("removed");
+        box.Rename("still-down", "renamed");
+        Check("retry: a recovery replaces the \"down\" nobody received",
+            States(box) == "came, back/down/Webhook/Cancelled/1 renamed/down/Webhook/Waiting/0 "
+                + "removed/down/Webhook/Cancelled/0 came, back/recovered/Webhook/Waiting/0");
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        var arrived = new List<string>();
+        box = new AlertOutbox(path, (_, p, _) => { lock (arrived) arrived.Add($"{p.Target}:{p.Event}"); return Task.FromResult(default(SendResult)); },
+            c => c == AlertChannel.Webhook, never);
+        Check("retry: unsent alerts survive a restart and go out in order",
+            Until(() => string.Join(' ', arrived) == "renamed:down came, back:recovered"));
+        Check("retry: and so does the history", Until(() => States(box) ==
+            "came, back/down/Webhook/Cancelled/1 renamed/down/Webhook/Sent/1 "
+            + "removed/down/Webhook/Cancelled/0 came, back/recovered/Webhook/Sent/1"));
+        box.ClearFinished();
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        Check("retry: clearing the history clears the file", File.ReadAllLines(path).Length == 1);
+
+        // A day-old alert is history; one channel's order holds per host while others pass.
+        File.WriteAllLines(path, ["header", "not,a,record",
+            $"{now.AddHours(-25):o},Webhook,Waiting,4,,no route,old,192.0.2.1,down,TIMEOUT,{now.AddHours(-25):o},0,3,pc"]);
+        var delivered = new List<string>();
+        box = new AlertOutbox(path, (_, p, _) =>
+        {
+            lock (delivered) delivered.Add($"{p.Target}:{p.Event}");
+            return Task.FromResult(p.Target == "awkward" ? new SendResult("webhook returned 500") : default);
+        }, c => c == AlertChannel.Webhook, never);
+        Check("retry: an alert is given up after a day",
+            Until(() => box.Snapshot() is [{ State: AlertState.Failed }]) && box.Snapshot()[0].Note.Contains("24 hours", StringComparison.Ordinal));
+        box.Add(Alert("awkward")); Until(() => box.Snapshot()[0].Attempts == 1);
+        box.Add(Alert("fine"));
+        box.RetryNow();
+        Check("retry: one alert the server chokes on does not hold up the rest",
+            Until(() => delivered.Contains("fine:down")) && Until(() => box.Snapshot()[1].Attempts == 2));
+        for (var i = 0; i < AlertOutbox.MaxFinished + AlertOutbox.MaxWaiting + 50; i++) box.Add(Alert("many" + i));
+        Check("retry: what is kept is bounded", box.Snapshot().Count <= AlertOutbox.MaxFinished + AlertOutbox.MaxWaiting);
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        // Switched off while waiting, and a sender that throws something unforeseen.
+        var on = true;
+        var throws = true;
+        box = new AlertOutbox(null, (_, _, _) => throws ? throw new NotSupportedException("odd") : Task.FromResult(default(SendResult)),
+            c => c == AlertChannel.Email && on, never);
+        box.Add(Alert("x")); Until(() => box.Snapshot()[0].Attempts == 1);
+        Check("retry: an unforeseen error is one more failed try", States(box) == "x/down/Email/Waiting/1");
+        throws = false; box.RetryNow();
+        Check("retry: and the next try still happens", Until(() => States(box) == "x/down/Email/Sent/2"));
+        throws = true; box.Add(Alert("y")); Until(() => box.Snapshot()[0].Attempts == 1);
+        on = false; box.SettingsChanged();
+        Check("retry: switching a channel off drops what it had waiting", Until(() => States(box).EndsWith("y/down/Email/Cancelled/1", StringComparison.Ordinal)));
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        var late = Alert("a") with { Late = true, When = new DateTimeOffset(2026, 1, 2, 3, 4, 0, TimeSpan.Zero) };
+        Check("late: a late alert says when it happened, in every form",
+            late.Summary().EndsWith("(sent late: this was at 03:04 on 2 Jan)", StringComparison.Ordinal)
+            && late.ToJson().Contains("sent late", StringComparison.Ordinal) && late.Body().Contains("sent late", StringComparison.Ordinal));
+        Check("late: and a prompt one does not", !Alert("a").Summary().Contains("late", StringComparison.Ordinal));
+    }
+
+    /// <summary>Which answers from a real web server are worth another try.</summary>
+    private static void WebhookAnswersDecideARetry()
+    {
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+
+        var prefix = $"http://127.0.0.1:{port}/";
+        AlertDispatcher Make() => new(new AlertSettings { WebhookEnabled = true, WebhookUrl = prefix, MinIntervalSeconds = 0 },
+            retryDelays: [TimeSpan.FromMilliseconds(100)]);
+        void Down(AlertDispatcher d, string name) => d.Enqueue(
+            new StateTransition(name, false, DateTimeOffset.Now, TimeSpan.Zero, TargetStatus.Timeout, 3), "192.0.2.1");
+        static AlertRecord? Wait(AlertDispatcher d, Func<AlertRecord, bool> done)
+        {
+            for (var i = 0; i < 250 && !(d.Outbox.Snapshot() is [var r, ..] && done(r)); i++) Thread.Sleep(20);
+            return d.Outbox.Snapshot() is [var last, ..] ? last : null;
+        }
+
+        // Nothing is listening yet: the state of a home whose internet is down.
+        var dispatcher = Make();
+        Down(dispatcher, "early");
+        Check("webhook retry: an unreachable server leaves the alert waiting",
+            Wait(dispatcher, r => r.Attempts > 0) is { State: AlertState.Waiting });
+
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add(prefix);
+        listener.Start();
+        var status = 200;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var context = await listener.GetContextAsync().ConfigureAwait(false);
+                    context.Response.StatusCode = Volatile.Read(ref status);
+                    context.Response.Close();
+                }
+            }
+            catch (Exception ex) when (ex is System.Net.HttpListenerException or ObjectDisposedException or InvalidOperationException) { }
+        });
+
+        Check("webhook retry: and it goes out once the server is there",
+            Wait(dispatcher, r => r.State == AlertState.Sent) is { State: AlertState.Sent, Attempts: > 1 });
+
+        Volatile.Write(ref status, 503);
+        Down(dispatcher, "busy"); Wait(dispatcher, r => r.Attempts > 0);
+        Check("webhook retry: 503 is worth another try", dispatcher.Outbox.Snapshot()[0].State == AlertState.Waiting);
+        Volatile.Write(ref status, 200); Wait(dispatcher, r => r.State == AlertState.Sent);
+
+        Volatile.Write(ref status, 404);
+        Down(dispatcher, "gone");
+        Check("webhook retry: 404 is not", Wait(dispatcher, r => r.Attempts > 0) is { State: AlertState.Failed });
+        Volatile.Write(ref status, 200); dispatcher.Outbox.RetryNow(failedToo: true);
+        Check("webhook retry: until the user asks for one", Wait(dispatcher, r => r.State == AlertState.Sent) is { State: AlertState.Sent });
+
+        dispatcher.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        listener.Stop();
     }
 
     private static void Check(string name, bool ok)

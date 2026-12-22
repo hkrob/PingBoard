@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 617 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 640 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -505,8 +505,23 @@ flip side is deliberate: copy the file to another machine and the secret must be
 A password typed in as plaintext by hand still works, and is encrypted the next time the board
 saves.
 
-A sink that fails is reported in the status bar. An alerting path that breaks quietly is the worst
-state this app can be in — the board looks healthy and you believe you will be told when it is not.
+**An alert that cannot be delivered is tried again.** The commonest thing to be told about is the
+internet link going down, and that is exactly when a webhook or mail server cannot be reached. A
+failed alert is retried after 30 seconds, then less often, up to every 15 minutes, for 24 hours, and
+again as soon as the network returns or the machine wakes. Webhook and email are retried separately,
+so the one that worked does not repeat itself. Unsent alerts survive a restart, and one that
+arrives late says when it happened. If the host recovers first, you get one message ("recovered
+after 12m") instead of two. An alert the server refuses outright (a `4xx` answer, an unknown
+mailbox) is not repeated.
+
+⚙ → **Alert history…** lists every webhook and email alert: sent, waiting for another try, or not
+sent and why. **Try again now** retries at once, including alerts refused in the last day, for
+when you have just corrected a password. The last 500 are kept, in `config.alerts.csv` beside the
+board.
+
+A sink that fails is also reported in the status bar. An alerting path that breaks quietly is the
+worst state this app can be in — the board looks healthy and you believe you will be told when it
+is not.
 
 ---
 

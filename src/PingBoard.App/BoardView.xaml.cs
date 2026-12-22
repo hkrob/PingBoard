@@ -497,6 +497,16 @@ public sealed partial class BoardView : UserControl
         }
     }
 
+    private async void OnAlertHistory(object sender, RoutedEventArgs e)
+    {
+        try { await AlertHistoryDialog.ShowAsync(XamlRoot, Vm); }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            Vm.ShowBanner($"Could not open the alert history — {ex.Message}");
+        }
+    }
+
     private async void OnOpenLogFolder(object sender, RoutedEventArgs e)
     {
         try

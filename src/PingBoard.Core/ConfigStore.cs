@@ -529,6 +529,9 @@ public static class ConfigStore
     /// </summary>
     public static string OutagePathFor(string configPath) => SidecarFor(configPath, ".outages.csv");
 
+    /// <summary>Where a board keeps its unsent alerts and the history of sent ones.</summary>
+    public static string AlertPathFor(string configPath) => SidecarFor(configPath, ".alerts.csv");
+
     private static string SidecarFor(string configPath, string suffix)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? ".";

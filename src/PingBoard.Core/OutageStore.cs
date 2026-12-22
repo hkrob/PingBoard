@@ -257,7 +257,7 @@ public sealed class OutageStore
         return fields;
     }
 
-    private static string Escape(string value) =>
+    internal static string Escape(string value) =>
         value.Contains(',', StringComparison.Ordinal) || value.Contains('"', StringComparison.Ordinal)
             ? '"' + value.Replace("\"", "\"\"", StringComparison.Ordinal) + '"'
             : value;
