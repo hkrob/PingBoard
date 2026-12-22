@@ -46,7 +46,7 @@ separately. Nothing in that list is stubbed.
   log, a collapsed row built nothing, and the 7-day view drew red and blue bands where the seeded
   outages and degraded period were. **Not checked:** the band tooltips (UI Automation cannot read
   them), and an ongoing line's "so far" advancing on its 30-second refresh.
-- **The December 2026 review fixes** (after 1.15). By self-test: late probe results discarded, held
+- **The December 2026 review fixes** (1.16). By self-test: late probe results discarded, held
   alerts, quoted values, a locked config, compaction keeping open outages, renames, status order and
   colours. In the real app on a Windows 11 VM (UI Automation): a config locked at launch leaves the
   saved history intact; a window saved off-screen opens on the main display; deleting a tab on a
