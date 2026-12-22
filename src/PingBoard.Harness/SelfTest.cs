@@ -72,6 +72,13 @@ internal static class SelfTest
             SoftAlertWording();
             AnnouncedEpisodesAlwaysClose();
             ReverseLookupIsClaimedOnce();
+            AlertCooldownNeverLosesAnOutage();
+            SilentMailServerTimesOut();
+            HashInNamesRoundTrips(scratch);
+            LockedConfigIsNotAnEmptyBoard(scratch);
+            CompactionAtLoadKeepsOpenOutages(scratch);
+            OutageStartMatchesItsLength();
+            TraceFileRotates(scratch);
         }
         finally
         {
@@ -3272,6 +3279,226 @@ internal static class SelfTest
         Check("reverse: nor again once answered, even with no PTR", !literal.TryBeginReverseLookup());
 
         Check("reverse: a target entered by name is never looked up", !named.TryBeginReverseLookup());
+    }
+
+    // ------------------------------------------------------------ December 2026 review
+
+    /// <summary>
+    /// The flap window may delay an alert, never lose the current state. A host that dropped,
+    /// recovered and dropped again inside the window had its second "down" discarded, so the last
+    /// message anyone received was "recovered" for a host that stayed down.
+    /// </summary>
+    private static void AlertCooldownNeverLosesAnOutage()
+    {
+        var prefix = $"http://localhost:{FreePort()}/";
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add(prefix);
+        try { listener.Start(); }
+        catch (System.Net.HttpListenerException)
+        {
+            Check("cooldown: SKIPPED — could not bind a local listener", false);
+            return;
+        }
+
+        var bodies = new List<string>();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var context = await listener.GetContextAsync().ConfigureAwait(false);
+                    using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
+                    {
+                        var body = await reader.ReadToEndAsync().ConfigureAwait(false);
+                        lock (bodies) bodies.Add(body);
+                    }
+                    context.Response.StatusCode = 200;
+                    context.Response.Close();
+                }
+            }
+            catch (Exception ex) when (ex is System.Net.HttpListenerException or ObjectDisposedException or InvalidOperationException) { }
+        });
+
+        var dispatcher = new AlertDispatcher(new AlertSettings
+        {
+            WebhookEnabled = true, WebhookUrl = prefix, MinIntervalSeconds = 2, Events = NotifyEvents.All,
+        });
+
+        void Send(string name, bool up, TransitionKind kind = TransitionKind.Hard) => dispatcher.Enqueue(
+            new StateTransition(name, up, DateTimeOffset.Now, TimeSpan.Zero,
+                up ? TargetStatus.Ok : kind == TransitionKind.Degraded ? TargetStatus.Degraded : TargetStatus.Timeout,
+                3, kind), "192.0.2.1");
+
+        string Events(string name)
+        {
+            lock (bodies)
+                return string.Join(',', bodies.Where(b => b.Contains($"\"target\":\"{name}\"", StringComparison.Ordinal))
+                    .Select(b => b.Split("\"event\":\"")[1].Split('"')[0]));
+        }
+
+        // Down, back, and down again for good, all inside the window.
+        Send("stays-down", false); Send("stays-down", true); Send("stays-down", false);
+
+        // The same, but it comes back: the second pair is the noise the window exists to remove.
+        Send("blip", false); Send("blip", true); Send("blip", false); Send("blip", true);
+
+        // Slow, then gone. Two different things to know, not one repeated.
+        Send("slow-then-gone", false, TransitionKind.Degraded); Send("slow-then-gone", false);
+
+        Thread.Sleep(800);
+        Check("cooldown: a second outage inside the window is held back at first",
+            Events("stays-down") == "down,recovered");
+        Check("cooldown: a degraded alert does not swallow the outage that follows it",
+            Events("slow-then-gone") == "degraded,down");
+
+        Thread.Sleep(2400);
+        Check("cooldown: a host still down when the window ends is announced",
+            Events("stays-down") == "down,recovered,down");
+        Check("cooldown: one that came back inside the window sends neither half",
+            Events("blip") == "down,recovered");
+
+        _ = dispatcher.DisposeAsync().AsTask().Wait(8000);
+        listener.Stop();
+    }
+
+    /// <summary>
+    /// A mail server that accepts the connection and then says nothing must cost one timeout, not
+    /// every later alert: <c>SmtpClient.Timeout</c> applies only to the synchronous Send.
+    /// </summary>
+    private static void SilentMailServerTimesOut()
+    {
+        var silent = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        silent.Start();
+        var port = ((System.Net.IPEndPoint)silent.LocalEndpoint).Port;
+
+        var settings = new AlertSettings
+        {
+            EmailEnabled = true, SmtpHost = "127.0.0.1", SmtpPort = port, SmtpUseStartTls = false,
+            EmailFrom = "from@example.com", EmailTo = "to@example.com", TimeoutMs = 1000,
+        };
+
+        var dispatcher = new AlertDispatcher(new AlertSettings());
+        var send = Task.Run(() => dispatcher.SendTestAsync(settings, CancellationToken.None));
+        var finished = send.Wait(5000);
+
+        Check("mail: a silent server gives up at the timeout", finished);
+        Check("mail: and says so", finished && send.Result?.Contains("timed out", StringComparison.Ordinal) == true);
+
+        silent.Stop();
+        _ = dispatcher.DisposeAsync().AsTask().Wait(6000);
+    }
+
+    /// <summary>
+    /// A value holding " #" or " ;" is the start of a comment to the parser, so names like
+    /// "Rack #3" came back as "Rack" after a restart and the target moved to another tab.
+    /// </summary>
+    private static void HashInNamesRoundTrips(string dir)
+    {
+        var path = Path.Combine(dir, "hash.ini");
+        var target = new TargetConfig { Name = "sw #1", Address = "192.0.2.1", Tab = "Rack #3", Site = "Unit ;4" };
+        var tabs = new[] { new TabConfig { Name = "Rack #3", SelectedSites = ["London, UK", "Paris #2"] } };
+
+        ConfigStore.Save(path, new Settings { LogPath = "logs #1/events.csv" }, [target], tabs: tabs);
+        var loaded = ConfigStore.Load(path);
+
+        Check("hash: a tab name keeps its #", loaded.Targets[0].Tab == "Rack #3");
+        Check("hash: no second, truncated tab appears", loaded.Tabs.Count == 1);
+        Check("hash: a site name keeps its ;", loaded.Targets[0].Site == "Unit ;4");
+        Check("hash: a path keeps its #", loaded.Settings.LogPath == "logs #1/events.csv");
+        Check("hash: a site filter keeps commas and #",
+            loaded.Tabs[0].SelectedSites.SequenceEqual(["London, UK", "Paris #2"]));
+
+        var ini = new IniFile();
+        string[] awkward = ["\"quoted\"", "\"a\" #b", "\"a #b\"", "say \"x ;y\"", "plain;semi", "#lead"];
+        for (var i = 0; i < awkward.Length; i++) ini.GetOrAdd("s").Set("k" + i, awkward[i]);
+        var back = IniFile.Parse(ini.Serialize()).Find("s")!;
+        Check("hash: quotes and comment marks survive in any mix",
+            awkward.Select((v, i) => back.Get("k" + i) == v).All(ok => ok));
+
+        var hand = IniFile.Parse("[s]\na=5 ; five\nb=\"x\"\nc=\"Rack #3\" ; the third\n").Find("s")!;
+        Check("hash: a hand-written comment is still a comment", hand.Get("a") == "5" && hand.Get("c") == "Rack #3");
+        Check("hash: quotes that protect nothing are left as typed", hand.Get("b") == "\"x\"");
+    }
+
+    /// <summary>
+    /// A locked config is not a missing one: reading it as an empty board lets the next save
+    /// replace the real one, and exit replace thirty days of history.
+    /// </summary>
+    private static void LockedConfigIsNotAnEmptyBoard(string dir)
+    {
+        var path = Path.Combine(dir, "locked.ini");
+        ConfigStore.Save(path, new Settings(), [new TargetConfig { Name = "first", Address = "192.0.2.1" }]);
+
+        var threw = false;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            try { _ = ConfigStore.Load(path); }
+            catch (IOException) { threw = true; }
+        }
+        Check("locked: an unreadable config with no backup is an error, not an empty board", threw);
+
+        // Now with a backup, one edit older than the file.
+        ConfigStore.Save(path, new Settings(), [new TargetConfig { Name = "second", Address = "192.0.2.2" }]);
+        using (var hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Check("locked: the backup stands in while the file is locked",
+                ConfigStore.Load(path).Targets is [{ Name: "first" }]);
+        }
+        Check("locked: and does not replace the newer file", ConfigStore.Load(path).Targets is [{ Name: "second" }]);
+
+        // A lock that lifts straight away (a sync tool, a virus scanner) is waited out.
+        var brief = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        _ = Task.Run(async () => { await Task.Delay(120).ConfigureAwait(false); await brief.DisposeAsync().ConfigureAwait(false); });
+        Check("locked: a brief lock is waited out", ConfigStore.Load(path).Targets is [{ Name: "second" }]);
+    }
+
+    /// <summary>Compacting an oversized file at load must keep an outage that is still open.</summary>
+    private static void CompactionAtLoadKeepsOpenOutages(string dir)
+    {
+        var path = Path.Combine(dir, "oversized.csv");
+        var start = DateTimeOffset.Now.AddDays(-2);
+        var rows = new List<StateTransition> { new("dead", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3) };
+        for (var i = 0; i < TransitionJournal.Capacity * 2 + 10; i++)
+            rows.Add(new("noise", i % 2 == 1, start.AddSeconds(i + 1), TimeSpan.FromSeconds(1), TargetStatus.Timeout, 3));
+        new OutageStore(path).Rewrite(rows);
+
+        _ = new OutageStore(path).Load();                       // compacts
+        var journal = new TransitionJournal();
+        journal.Restore(new OutageStore(path).Load());          // what the next run sees
+        Check("compaction: an outage still open survives it",
+            journal.Outages(DateTimeOffset.Now).Any(o => o.TargetName == "dead" && o.Ongoing));
+        Check("compaction: and the file did shrink",
+            File.ReadAllLines(path).Length < TransitionJournal.Capacity * 2);
+    }
+
+    /// <summary>
+    /// The start, end and length of an outage must agree. One that began inside a maintenance
+    /// window is announced when the window closes, and was listed as starting then while its
+    /// length ran from the first failure: "04:00 – 05:00 · 3h 0m".
+    /// </summary>
+    private static void OutageStartMatchesItsLength()
+    {
+        var journal = new TransitionJournal();
+        var began = new DateTimeOffset(2026, 9, 1, 2, 0, 0, TimeSpan.Zero);
+        journal.Add(new StateTransition("db", false, began.AddHours(2), TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new StateTransition("db", true, began.AddHours(3), TimeSpan.FromHours(3), TargetStatus.Ok, 3));
+
+        var o = journal.Outages(began.AddHours(4)).Single();
+        Check("outage start: runs from the first failure, not the announcement", o.Start == began);
+        Check("outage start: end minus start is the length shown", o.End - o.Start == o.Duration);
+        Check("outage start: the cause is still the one announced", o.Cause == TargetStatus.Timeout);
+    }
+
+    /// <summary>The failure-trace file rotates like the events CSV beside it.</summary>
+    private static void TraceFileRotates(string dir)
+    {
+        var log = new TransitionLog(Path.Combine(dir, "rotate.csv"));
+        File.WriteAllText(log.TracePath, new string('x', 5 * 1024 * 1024 + 1));
+        log.WriteTrace(new TraceResult("gw", System.Net.IPAddress.Loopback, [], false, DateTimeOffset.Now));
+        Check("traces: a full file is set aside", File.Exists(log.TracePath + ".1")
+            && new FileInfo(log.TracePath).Length < 10_000);
+        log.Dispose();
     }
 
     private static void Check(string name, bool ok)

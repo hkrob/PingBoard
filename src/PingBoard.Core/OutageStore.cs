@@ -111,8 +111,11 @@ public sealed class OutageStore
 
             if (result.Count > CompactAbove)
             {
-                var keep = result.GetRange(result.Count - TransitionJournal.Capacity, TransitionJournal.Capacity);
-                if (RewriteLocked(keep)) result = keep;
+                // Through a journal rather than by taking the last rows: it is what knows which
+                // outages are still open, and one of those can be older than everything kept.
+                var journal = new TransitionJournal();
+                journal.Restore(result);
+                _ = RewriteLocked(journal.SnapshotForPersist());
             }
 
             return result;
@@ -215,7 +218,7 @@ public sealed class OutageStore
     /// Minimal RFC 4180 reader: only enough to undo <see cref="Escape"/>, since this reads back
     /// what this class wrote rather than arbitrary spreadsheets.
     /// </summary>
-    private static List<string> SplitCsv(string line)
+    internal static List<string> SplitCsv(string line)
     {
         var fields = new List<string>(7);
         var value = new StringBuilder();

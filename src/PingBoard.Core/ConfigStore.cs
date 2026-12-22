@@ -129,7 +129,7 @@ public static class ConfigStore
                 Muted = section.GetBool(nameof(TabConfig.Muted), false),
                 Order = section.GetInt(nameof(TabConfig.Order), order++),
                 SelectedTags = ParseTags(section.GetString(nameof(TabConfig.SelectedTags), "")),
-                SelectedSites = ParseTags(section.GetString(nameof(TabConfig.SelectedSites), "")),
+                SelectedSites = ParseNames(section.GetString(nameof(TabConfig.SelectedSites), "")),
             });
         }
 
@@ -285,7 +285,7 @@ public static class ConfigStore
                 section.Set(nameof(TabConfig.SelectedTags), FormatTags(tab.SelectedTags));
 
             if (tab.SelectedSites.Count > 0)
-                section.Set(nameof(TabConfig.SelectedSites), FormatTags(tab.SelectedSites));
+                section.Set(nameof(TabConfig.SelectedSites), FormatNames(tab.SelectedSites));
         }
     }
 
@@ -356,6 +356,19 @@ public static class ConfigStore
 
         return result;
     }
+
+    /// <summary>
+    /// As <see cref="FormatTags"/>, for names that may hold a comma themselves: a tag cannot, since
+    /// a comma is what separates them when typed, but a site can be "London, UK".
+    /// </summary>
+    private static string FormatNames(IEnumerable<string> names) => string.Join(',', names.Select(n =>
+        n.Contains(',', StringComparison.Ordinal) || n.StartsWith('"')
+            ? '"' + n.Replace("\"", "\"\"", StringComparison.Ordinal) + '"'
+            : n));
+
+    private static List<string> ParseNames(string csv) =>
+        [.. OutageStore.SplitCsv(csv).Select(n => n.Trim()).Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
 
     public static string FormatTags(IEnumerable<string> tags) => string.Join(',', tags);
 

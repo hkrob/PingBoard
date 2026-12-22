@@ -37,10 +37,25 @@ public sealed class AlertDispatcher : IAsyncDisposable
     private readonly Task _pump;
     private readonly Lock _gate = new();
 
-    /// <summary>Last alert time per target, for the flap suppression window.</summary>
+    /// <summary>
+    /// Last alert time per target and kind, for the flap suppression window. Per kind because a
+    /// "degraded" and the "down" that follows it are two pieces of news: keyed by target alone, the
+    /// first swallowed the second.
+    /// </summary>
     private readonly Dictionary<string, long> _lastSentTick = new(StringComparer.OrdinalIgnoreCase);
 
-    private AlertSettings _settings;
+    /// <summary>
+    /// Alerts that arrived inside the window, waiting for it to end. Held rather than dropped: a
+    /// host that dropped, recovered and dropped again for good used to lose its second "down", so
+    /// the last word anyone received was "recovered". At most one per target and kind.
+    /// </summary>
+    private readonly Dictionary<string, (StateTransition Transition, string Address)> _held =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Fires when the earliest held alert is due. Idle while nothing is held.</summary>
+    private readonly Timer _heldTimer;
+
+    private volatile AlertSettings _settings;
     private volatile string? _lastError;
     private DateTimeOffset? _lastAttempt;
     private long _sent;
@@ -56,10 +71,37 @@ public sealed class AlertDispatcher : IAsyncDisposable
             SingleReader = true,
         });
 
+        _heldTimer = new Timer(_ => ReleaseHeld(all: false));
         _pump = Task.Run(() => PumpAsync(_cts.Token));
     }
 
-    public void ApplySettings(AlertSettings settings) => _settings = settings;
+    public void ApplySettings(AlertSettings settings)
+    {
+        lock (_gate)
+        {
+            _settings = settings;
+
+            // The old error described the old settings; left alone, the status bar went on warning
+            // about a sink that had since been corrected until the next alert happened to go out.
+            _lastError = null;
+        }
+
+        // A shorter window may make something due now.
+        ReleaseHeld(all: false);
+    }
+
+    /// <summary>
+    /// Drops anything held for a target the board has stopped watching: a "down" for a host the
+    /// user has just removed or paused is not news.
+    /// </summary>
+    public void Forget(string target)
+    {
+        lock (_gate)
+            foreach (var kind in Enum.GetValues<TransitionKind>())
+                if (_held.Remove(KeyOf(target, kind))) _dropped++;
+    }
+
+    private static string KeyOf(string target, TransitionKind kind) => $"{(int)kind}:{target}";
 
     public AlertHealth Health()
     {
@@ -73,6 +115,20 @@ public sealed class AlertDispatcher : IAsyncDisposable
     /// </summary>
     public void Enqueue(in StateTransition transition, string address)
     {
+        // Before every filter: whatever ends the episode also cancels an alert for it that was
+        // never sent, and then has nothing of its own to close.
+        if (transition.Up)
+        {
+            lock (_gate)
+            {
+                if (_held.Remove(KeyOf(transition.TargetName, transition.Kind)))
+                {
+                    _dropped += 2;
+                    return;
+                }
+            }
+        }
+
         var settings = _settings;
         if (!settings.AnyEnabled) return;
 
@@ -80,8 +136,13 @@ public sealed class AlertDispatcher : IAsyncDisposable
         // outage log, not news, and no setting announces it.
         if (!NotifyPolicy.Allows(settings.Events, transition)) return;
 
-        if (IsWithinCooldown(transition, settings)) return;
+        if (HoldIfWithinCooldown(transition, address, settings)) return;
 
+        Queue(transition, address);
+    }
+
+    private void Queue(in StateTransition transition, string address)
+    {
         if (!_queue.Writer.TryWrite(AlertPayload.From(transition, address)))
         {
             lock (_gate) _dropped++;
@@ -89,28 +150,71 @@ public sealed class AlertDispatcher : IAsyncDisposable
     }
 
     /// <summary>
-    /// True when this target alerted too recently. A recovery is never suppressed: it closes an
-    /// alert the user has already been shown, and leaving that dangling is worse than one extra
-    /// message.
+    /// True when this target alerted too recently, in which case the alert is held until the window
+    /// ends — see <see cref="_held"/>. A recovery is never held: it closes an alert the user has
+    /// already been shown, and leaving that dangling is worse than one extra message.
     /// </summary>
-    private bool IsWithinCooldown(in StateTransition transition, AlertSettings settings)
+    private bool HoldIfWithinCooldown(in StateTransition transition, string address, AlertSettings settings)
     {
         if (settings.MinIntervalSeconds <= 0 || transition.Up) return false;
 
         var now = Environment.TickCount64;
         var window = (long)settings.MinIntervalSeconds * 1000;
 
+        var key = KeyOf(transition.TargetName, transition.Kind);
+
         lock (_gate)
         {
-            if (_lastSentTick.TryGetValue(transition.TargetName, out var last) && now - last < window)
+            if (_lastSentTick.TryGetValue(key, out var last) && now - last < window)
             {
-                _dropped++;
+                _held[key] = (transition, address);
+                ScheduleHeldLocked();
                 return true;
             }
 
-            _lastSentTick[transition.TargetName] = now;
+            _lastSentTick[key] = now;
             return false;
         }
+    }
+
+    /// <summary>Sends every held alert whose window has ended, or every one of them at shutdown.</summary>
+    private void ReleaseHeld(bool all)
+    {
+        lock (_gate)
+        {
+            var settings = _settings;
+            var now = Environment.TickCount64;
+            var window = (long)settings.MinIntervalSeconds * 1000;
+
+            foreach (var (key, held) in _held.ToArray())
+            {
+                if (!all && _lastSentTick.TryGetValue(key, out var last) && now - last < window) continue;
+
+                _held.Remove(key);
+
+                // Asked again, because the settings may have changed while it waited.
+                if (!settings.AnyEnabled || !NotifyPolicy.Allows(settings.Events, held.Transition))
+                {
+                    _dropped++;
+                    continue;
+                }
+
+                _lastSentTick[key] = now;
+                Queue(held.Transition, held.Address);
+            }
+
+            ScheduleHeldLocked();
+        }
+    }
+
+    private void ScheduleHeldLocked()
+    {
+        if (_held.Count == 0) return;
+
+        var window = (long)_settings.MinIntervalSeconds * 1000;
+        var due = _held.Keys.Min(key => _lastSentTick.GetValueOrDefault(key) + window);
+        try { _heldTimer.Change(Math.Max(1, due - Environment.TickCount64), Timeout.Infinite); }
+        catch (ObjectDisposedException) { /* shutting down: DisposeAsync has released them already */ }
     }
 
     private async Task PumpAsync(CancellationToken ct)
@@ -249,6 +353,11 @@ public sealed class AlertDispatcher : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // Held alerts go out now: the host is down as far as anyone knows, and there will be no
+        // later in which to say so.
+        await _heldTimer.DisposeAsync().ConfigureAwait(false);
+        ReleaseHeld(all: true);
+
         _queue.Writer.TryComplete();
 
         // Give whatever is already queued a brief chance to go out. An alert that says the link
