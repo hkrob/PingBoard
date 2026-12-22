@@ -408,6 +408,9 @@
                             <MenuFlyoutItem Tag="pause" Text="Pause" Click="OnRowPause">
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE769;" /></MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
+                            <MenuFlyoutItem Tag="behind" Text="Behind…" Click="OnRowBehind">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74A;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Tag="graph" Text="Show latency graph" Click="OnRowGraph">
                                 <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D9;" /></MenuFlyoutItem.Icon>

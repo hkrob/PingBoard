@@ -88,6 +88,8 @@ internal static class SelfTest
             UnusableAlertChannelsAreExplained();
             UndeliveredAlertsAreRetried(scratch);
             WebhookAnswersDecideARetry();
+            HostsBehindADeadRouterAreNotDown(scratch);
+            OneRouterOutageIsOneAlert();
         }
         finally
         {
@@ -3868,6 +3870,135 @@ internal static class SelfTest
 
         dispatcher.DisposeAsync().AsTask().GetAwaiter().GetResult();
         listener.Stop();
+    }
+
+    /// <summary>
+    /// A host behind a router that is down is not down itself. Every mistake here is either forty
+    /// alerts for one failure or, worse, silence about a host that really has gone.
+    /// </summary>
+    private static void HostsBehindADeadRouterAreNotDown(string dir)
+    {
+        var settings = new Settings { FailuresBeforeDown = 3 };
+        var now = DateTimeOffset.Now;
+        PingTarget Host(string name, string behind = "") => new(
+            new TargetConfig { Name = name, Address = "192.0.2.1", Behind = behind }, settings);
+        ProbeResult Miss(long tick) => ProbeResult.Fail(TargetStatus.Timeout, tick, now);
+        ProbeResult Hit(long tick) => ProbeResult.Ok(1, System.Net.IPAddress.Loopback, tick, now);
+        UpstreamVerdict Judge(PingTarget t, long tick) => t.JudgeFailure(Miss(tick), settings);
+
+        var router = Host("router"); var pc = Host("pc", "ROUTER"); var lone = Host("lone", "not on the board");
+        HostDependencies.Link([pc, router, lone]);
+        Check("behind: names are matched whatever their case", ReferenceEquals(pc.Upstream, router));
+        Check("behind: a name that is not on the board is ignored",
+            lone.Upstream is null && Judge(lone, 100) == UpstreamVerdict.OwnFailure);
+
+        Check("behind: a router not heard from yet is asked first", Judge(pc, 100) == UpstreamVerdict.AskFirst);
+        router.Record(Hit(200), 3);
+        Check("behind: a router that answers means the host itself has failed", Judge(pc, 150) == UpstreamVerdict.OwnFailure);
+        Check("behind: an answer from before the failure proves nothing", Judge(pc, 300) == UpstreamVerdict.AskFirst);
+        router.Record(Miss(400), 3);
+        Check("behind: a router that missed one reply is suspected", Judge(pc, 410) == UpstreamVerdict.Blocked);
+        router.Record(Miss(500), 3); router.Record(Miss(600), 3);
+        Check("behind: one that missed enough of them is to blame", Judge(pc, 610) == UpstreamVerdict.BlockedForCertain);
+
+        // What being blocked leaves alone.
+        pc.Record(Hit(50), 3); pc.Record(Miss(405), 3);
+        pc.RecordBlocked(Miss(420), certain: false);
+        Check("behind: a suspicion keeps the host's own streak", pc.Snapshot().ConsecutiveFailures == 1);
+        pc.RecordBlocked(Miss(620), certain: true);
+        var s = pc.Snapshot();
+        Check("behind: nothing is counted while blocked", s is { Status: TargetStatus.Blocked, OkCount: 1, NokCount: 1, ConsecutiveFailures: 0, DownFor: null });
+        Check("behind: and the first good reply is no \"recovery\"", pc.Record(Hit(700), 3) is null);
+
+        // Down in its own right before the router went: still open, and closed by its next reply.
+        for (var i = 0; i < 3; i++) pc.Record(Miss(800 + i), 3);
+        pc.RecordBlocked(Miss(900), certain: true);
+        Check("behind: an outage announced earlier is kept", pc.HasAnnounced(TransitionKind.Hard));
+        Check("behind: and closed when the host answers", pc.Record(Hit(1000), 3) is { Up: true });
+
+        // A chain, with a paused link in the middle.
+        var modem = Host("modem"); var middle = Host("middle", "modem"); var far = Host("far", "middle");
+        HostDependencies.Link([modem, middle, far]);
+        for (var i = 0; i < 3; i++) modem.Record(Miss(100 + i), 3);
+        middle.RecordBlocked(Miss(110), certain: true);
+        Check("behind: it passes down a chain", Judge(far, 120) == UpstreamVerdict.BlockedForCertain);
+        var off = middle.Config.Clone(); off.Enabled = false; middle.UpdateConfig(off);
+        Check("behind: a paused link is looked past", ReferenceEquals(far.ActiveUpstream, modem));
+
+        // Loops: nobody in one may be excused by it.
+        var a = Host("a", "b"); var b = Host("b", "c"); var c = Host("c", "a"); var into = Host("into", "a"); var self = Host("self", "self");
+        HostDependencies.Link([a, b, c, into, self]);
+        Check("behind: a loop excuses nobody", a.Upstream is null && b.Upstream is null && c.Upstream is null && self.Upstream is null);
+        Check("behind: what leads into it still counts", ReferenceEquals(into.Upstream, a));
+        TargetConfig[] board = [new() { Name = "x" }, new() { Name = "y", Behind = "x" }, new() { Name = "z", Behind = "Y" }];
+        Check("behind: a choice that would make a loop is refused",
+            !HostDependencies.CanSitBehind(board, "X", "z") && !HostDependencies.CanSitBehind(board, "x", "x")
+            && HostDependencies.CanSitBehind(board, "z", "x"));
+
+        var path = Path.Combine(dir, "behind.ini");
+        ConfigStore.Save(path, settings, [new() { Name = "r #1", Address = "192.0.2.1" }, new() { Name = "h", Address = "192.0.2.2", Behind = "r #1" }]);
+        Check("behind: it is saved with the board",
+            ConfigStore.Load(path).Targets is [{ Behind: "" }, { Behind: "r #1" }]);
+    }
+
+    /// <summary>The same through the running engine, with real sockets and a router checked less often than its hosts.</summary>
+    private static void OneRouterOutageIsOneAlert()
+    {
+        static System.Net.Sockets.TcpListener Listen(int port = 0)
+        {
+            var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
+            l.Start();
+            return l;
+        }
+        static int Port(System.Net.Sockets.TcpListener l) => ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+
+        var sockets = new[] { Listen(), Listen(), Listen() };
+        var ports = sockets.Select(Port).ToArray();
+        var settings = new Settings { IntervalMs = 250, TimeoutMs = 200, FailuresBeforeDown = 2 };
+        PingTarget Host(int i, string name, string behind, int interval) => new(new TargetConfig
+        {
+            Name = name, Address = "127.0.0.1", Probe = ProbeKind.Tcp, Port = ports[i], Behind = behind, IntervalMs = interval,
+        }, settings);
+
+        var router = Host(0, "router", "", 4000);
+        var one = Host(1, "one", "router", 250);
+        var two = Host(2, "two", "router", 250);
+
+        var events = new List<string>();
+        var scheduler = new ProbeScheduler(settings);
+        scheduler.Transition += t => { lock (events) events.Add($"{t.TargetName} {(t.Up ? "up" : "down")}"); };
+        foreach (var t in new[] { router, one, two }) scheduler.AddTarget(t);
+
+        static bool Until(Func<bool> done)
+        {
+            for (var i = 0; i < 500 && !done(); i++) Thread.Sleep(20);
+            return done();
+        }
+        string Events() { lock (events) return string.Join(", ", events); }
+
+        scheduler.Start();
+        Until(() => router.Status.IsOk() && one.Status.IsOk() && two.Status.IsOk());
+
+        // Only one host goes: the router is asked, answers, and the host is announced.
+        sockets[1].Stop();
+        Check("behind: a host that fails alone is announced", Until(() => Events() == "one down"));
+        sockets[1] = Listen(ports[1]);
+        Check("behind: and its recovery too", Until(() => Events() == "one down, one up"));
+
+        // The router goes, and everything with it. Its hosts notice first: they are asked 16 times as often.
+        foreach (var l in sockets) l.Stop();
+        Check("behind: the router alone is announced", Until(() => Events() == "one down, one up, router down"));
+        Until(() => one.Status == TargetStatus.Blocked && two.Status == TargetStatus.Blocked);
+        Thread.Sleep(700);
+        Check("behind: its hosts are marked and stay silent",
+            one.Status == TargetStatus.Blocked && two.Status == TargetStatus.Blocked && Events() == "one down, one up, router down");
+
+        for (var i = 0; i < sockets.Length; i++) sockets[i] = Listen(ports[i]);
+        Until(() => router.Status.IsOk() && one.Status.IsOk() && two.Status.IsOk());
+        Check("behind: one recovery closes it", Events() == "one down, one up, router down, router up");
+
+        scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        foreach (var l in sockets) l.Stop();
     }
 
     private static void Check(string name, bool ok)

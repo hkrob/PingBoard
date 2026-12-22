@@ -356,7 +356,12 @@ public sealed partial class TargetRow : ObservableObject
 
         // Paused and suspended rows are dimmed so the eye skips them, but they keep their glyph
         // and label — dimming is reinforcement, never the only signal.
-        RowOpacity = s.Status is TargetStatus.Paused or TargetStatus.Suspended ? 0.45 : 1.0;
+        RowOpacity = s.Status switch
+        {
+            TargetStatus.Paused or TargetStatus.Suspended => 0.45,
+            TargetStatus.Blocked => 0.7,
+            _ => 1.0,
+        };
 
         Ip = s.DisplayIp;
         Hostname = s.DisplayHostname;
@@ -401,7 +406,7 @@ public sealed partial class TargetRow : ObservableObject
 
         // The tooltip carries the raw IPStatus, which distinguishes "nothing answered" from
         // "a router actively told us it could not deliver".
-        StatusTooltip = BuildTooltip(s, timeoutMs);
+        StatusTooltip = BuildTooltip(s, timeoutMs, Target.ActiveUpstream?.Config.Name);
 
         // A reset drops the count, so inequality rather than "greater than" catches it too.
         var samples = s.OkCount + s.NokCount;
@@ -414,9 +419,16 @@ public sealed partial class TargetRow : ObservableObject
         OnPropertyChanged(nameof(DownBadge));
     }
 
-    private static string BuildTooltip(in TargetSnapshot s, int timeoutMs)
+    private static string BuildTooltip(in TargetSnapshot s, int timeoutMs, string? behind)
     {
         var parts = new List<string> { $"{s.Name} — {s.Status.Label()}" };
+
+        if (behind is not null)
+        {
+            parts.Add(s.Status == TargetStatus.Blocked
+                ? $"Not answering, and neither is {behind}, which it is behind. Not counted as an outage."
+                : $"Behind {behind}");
+        }
 
         if (s.IcmpStatus != System.Net.NetworkInformation.IPStatus.Unknown
             && s.Status != TargetStatus.Ok)

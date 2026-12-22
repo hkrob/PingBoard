@@ -163,7 +163,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         return StatusFilterIndex switch
         {
             // Degraded is a problem to someone looking for problems, even though it counts as up.
-            1 => status.IsFailure() || status == TargetStatus.Degraded,
+            // One behind a dead router is not working either, whoever is to blame.
+            1 => status.IsFailure() || status is TargetStatus.Degraded or TargetStatus.Blocked,
             2 => status.IsHealthy(),
             3 => status is TargetStatus.Paused or TargetStatus.Suspended or TargetStatus.Unknown,
             _ => true,
@@ -452,6 +453,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var down = 0;
         var idle = 0;
         var degraded = 0;
+        var blocked = 0;
 
         foreach (var row in Rows)
         {
@@ -460,6 +462,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             if (status == TargetStatus.Degraded) degraded++;
             if (status.IsOk()) up++;
             else if (status.IsFailure()) down++;
+            else if (status == TargetStatus.Blocked) blocked++;
             else idle++;
         }
 
@@ -502,6 +505,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             : $"{Rows.Count} targets · {up} up"
               + (degraded > 0 ? $" ({degraded} degraded)" : "")
               + $" · {down} down"
+              + (blocked > 0 ? $" · {blocked} behind" : "")
               + (idle > 0 ? $" · {idle} idle" : "")
               + filtered
               + zoom
@@ -1373,7 +1377,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ApplyTabStateToTargets();
 
         // A renamed host is the same host: its history, and an outage still running, go with it.
-        if (!string.Equals(oldName, config.Name, StringComparison.Ordinal)) RenameOutages(oldName, config.Name);
+        if (!string.Equals(oldName, config.Name, StringComparison.Ordinal))
+        {
+            RenameOutages(oldName, config.Name);
+            RepointBehind(oldName, config.Name);
+        }
+
+        _scheduler.RelinkDependencies();
 
         // Paused, or moved into a switched-off tab: no probe will ever record a recovery, so an open
         // outage is closed now.
@@ -1481,6 +1491,37 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         // After the target is retired, so a probe still in flight cannot open an outage behind this.
         CloseOutagesFor(row.Name);
+
+        // Nothing is behind a target that is gone. Left alone, the name would quietly take effect
+        // again if another target were ever given it.
+        RepointBehind(row.Name, "");
+        _scheduler.RelinkDependencies();
+        SaveConfig();
+    }
+
+    /// <summary>Follows a target's new name in everything behind it.</summary>
+    private void RepointBehind(string from, string to)
+    {
+        foreach (var row in Rows)
+        {
+            if (!string.Equals(row.Target.Config.Behind, from, StringComparison.OrdinalIgnoreCase)) continue;
+            var config = row.Target.Config.Clone();
+            config.Behind = to;
+            row.Target.UpdateConfig(config);
+        }
+    }
+
+    /// <summary>Puts targets behind another one, or behind nothing when the name is empty.</summary>
+    public void SetBehind(IReadOnlyList<TargetRow> rows, string behind)
+    {
+        foreach (var row in rows)
+        {
+            var config = row.Target.Config.Clone();
+            config.Behind = behind;
+            row.Target.UpdateConfig(config);
+        }
+
+        _scheduler.RelinkDependencies();
         SaveConfig();
     }
 

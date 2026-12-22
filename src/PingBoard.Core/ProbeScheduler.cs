@@ -153,6 +153,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
         lock (_targetsGate)
         {
             _targets.Add(target);
+            HostDependencies.Link(_targets);
             RestaggerLocked();
         }
     }
@@ -162,9 +163,17 @@ public sealed class ProbeScheduler : IAsyncDisposable
         lock (_targetsGate)
         {
             _targets.Remove(target);
+            target.Upstream = null;
+            HostDependencies.Link(_targets);
             RestaggerLocked();
         }
         target.Dispose();
+    }
+
+    /// <summary>Follows an edit to what sits behind what. Adding and removing do this themselves.</summary>
+    public void RelinkDependencies()
+    {
+        lock (_targetsGate) HostDependencies.Link(_targets);
     }
 
     public void SetTargets(IEnumerable<PingTarget> targets)
@@ -175,6 +184,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
             old = [.. _targets];
             _targets.Clear();
             _targets.AddRange(targets);
+            HostDependencies.Link(_targets);
             RestaggerLocked();
         }
         foreach (var t in old) t.Dispose();
@@ -402,6 +412,32 @@ public sealed class ProbeScheduler : IAsyncDisposable
         // closes — or when the tab is unmuted — raises the alert then rather than never.
         var quiet = target.TabMuted || target.InMaintenance(result.When);
 
+        if (result.Status.IsFailure())
+        {
+            switch (target.JudgeFailure(result, settings))
+            {
+                case UpstreamVerdict.Blocked:
+                    target.RecordBlocked(result, certain: false, epoch);
+                    return;
+
+                case UpstreamVerdict.BlockedForCertain:
+                    target.RecordBlocked(result, certain: true, epoch);
+                    return;
+
+                // About to be announced, and what it sits behind was last heard from before this
+                // began. Counted, but not announced until that one has been asked, which is now.
+                case UpstreamVerdict.AskFirst when target.IsFailing(target.FailuresBeforeDownFrom(settings) - 1)
+                                                   && target.ActiveUpstream is { } upstream:
+                    quiet = true;
+                    upstream.NextDueTick = 0;
+                    target.NextDueTick = Math.Min(
+                        target.NextDueTick, Environment.TickCount64 + upstream.TimeoutMsFrom(settings) + 2 * TickMs);
+                    break;
+            }
+        }
+
+        var wasReachable = target.Status.IsOk();
+
         var transition = target.Record(
             result,
             target.FailuresBeforeDownFrom(settings),
@@ -409,6 +445,15 @@ public sealed class ProbeScheduler : IAsyncDisposable
             target.ThresholdsFrom(settings),
             out var soft,
             epoch);
+
+        // It answers again, so whatever was waiting behind it can be asked at once rather than when
+        // its own interval, which may be an hour, comes round.
+        if (!wasReachable && result.Status.IsOk())
+        {
+            foreach (var other in Targets)
+                if (other.Status == TargetStatus.Blocked && ReferenceEquals(other.ActiveUpstream, target))
+                    other.NextDueTick = 0;
+        }
 
         if (transition is { } t)
         {

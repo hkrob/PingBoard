@@ -220,6 +220,9 @@ public sealed partial class BoardView : UserControl
                     item.Text = (allPaused ? "Resume" : "Pause") + (many ? $" {count} targets" : "");
                     item.Icon = new FontIcon { Glyph = allPaused ? "\uE768" : "\uE769" };
                     break;
+                case "behind":
+                    item.Text = many ? $"Set what {count} targets are behind…" : "Set what it is behind…";
+                    break;
                 case "graph":
                     item.Text = (row.IsDetailOpen ? "Hide latency graph" : "Show latency graph") + (many ? $" ({count})" : "");
                     break;
@@ -285,6 +288,12 @@ public sealed partial class BoardView : UserControl
         var rows = MenuRows(sender);
         var pause = !rows.All(r => !r.Target.Config.Enabled);
         foreach (var row in rows.ToList()) Vm.SetPaused(row, pause);
+    }
+
+    private async void OnRowBehind(object sender, RoutedEventArgs e)
+    {
+        try { await BehindDialog.ShowAsync(XamlRoot, Vm, MenuRows(sender).ToList()); }
+        catch (Exception ex) { CrashLog.Write(ex); }
     }
 
     private void OnRowGraph(object sender, RoutedEventArgs e)

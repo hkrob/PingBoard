@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 640 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 663 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -357,6 +357,26 @@ sends its recovery if it comes back during the window. Quiet holds back new news
 news you have already been given, so the outage log never keeps an outage open that is actually
 over. The same rule carries outages across a restart: one still open when PingBoard closed is
 closed by the first good reply after it starts again, and is not announced a second time.
+
+### Hosts behind a router
+
+When a router fails, everything behind it stops answering too. Tell PingBoard what sits behind what
+and you get **one alert, for the router**, instead of one for every host.
+
+Set it with **Behind** in the target dialog, or select any number of rows, right-click and choose
+**Set what … are behind…**. Chains work (a host behind a switch behind a router), and a choice that
+would make a loop is not offered. In the file it is `Behind=core-router` under the target.
+
+While the router is down, a host behind it that does not answer reads **BEHIND**. It sends no alert,
+opens no outage, and the time does not count against its availability. A host that still answers
+stays OK. When the router comes back, everything behind it is checked at once.
+
+- **A host that fails while its router answers is reported as usual.** If the router has not been
+  checked since the host stopped answering, it is checked first, so an alert can come a moment later.
+- The one or two failed checks before the router is known to be failing still count in the host's
+  own figures.
+- **A paused router excuses nobody**, though one further up still can. A router in a maintenance
+  window or on a muted tab sends no alert, and neither do the hosts behind it while it is down.
 
 ### Availability
 
@@ -665,9 +685,9 @@ Reset statistics asks first, because it also clears thirty days of availability 
 ### Sorting and filtering by status
 
 Sorted by **Status**, the board puts failures first, then degraded hosts, then those not being
-watched, then healthy ones, and keeps itself in that order as hosts fail and recover (it waits
+watched or are behind a dead router, then healthy ones, and keeps itself in that order as hosts fail and recover (it waits
 while the mouse is moving over the board). The
-**Problems** filter shows failing and degraded hosts.
+**Problems** filter shows failing and degraded hosts, and those behind a dead router.
 
 ### The latency graph
 

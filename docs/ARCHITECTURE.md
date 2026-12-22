@@ -67,6 +67,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `TargetStatus.cs` | `TargetStatus`, `ProbeKind`, and the extension helpers that classify a status |
 | | `RingBuffer.cs` | Fixed-capacity history with rolling stats (loss, min/avg/max, jitter) |
 | | `AvailabilityLog.cs` | 30 days of hourly buckets: availability, and round-trip min/max/sum plus a 32-bin histogram for ~p95; `Series()` returns immutable `LatencyBucket`s for the graph and the Hourly export |
+| | `HostDependencies.cs` | Which target sits behind which: linking by name, ignoring loops |
 | | `Maintenance.cs` | Parses and evaluates `Sat 22:00-02:00`-style quiet hours |
 | Records | `TransitionLog.cs` | Size-rotated CSV of transitions, plus the `.traces.txt` sibling |
 | | `TransitionJournal.cs` | Recent transitions in memory, paired into outages |
@@ -107,7 +108,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `Controls/BoardPalette.cs`, `Controls/BrushKeyConverter.cs` | Resolve a status *key* to a brush at bind time, so theme switches recolour live |
 | Theme | `Theme/Board.xaml`, `MatrixTheme.cs` | Light/dark/high-contrast status colours; the green-phosphor override |
 | Dialogs | `TargetDialog`, `SettingsDialog` (XAML) | The two large forms |
-| | `AddHostsDialog`, `AlertHistoryDialog`, `ArrangeColumnsDialog`, `ExportDialog`, `OutageLogDialog`, `NewTabDialog`, `RenameTabDialog`, `TagFilterDialog`, `SiteFilterDialog`, `AboutDialog` | Smaller dialogs, built in code |
+| | `AddHostsDialog`, `AlertHistoryDialog`, `BehindDialog`, `ArrangeColumnsDialog`, `ExportDialog`, `OutageLogDialog`, `NewTabDialog`, `RenameTabDialog`, `TagFilterDialog`, `SiteFilterDialog`, `AboutDialog` | Smaller dialogs, built in code |
 
 ### `src/PingBoard.Harness` — headless driver and tests
 
@@ -207,6 +208,10 @@ for weeks.
 17. **A board that failed to load is never saved.** `MainViewModel._loadFailed` blocks both saves and
     leaves the outage file closed, or an unreadable config would be replaced by an empty one and
     every running outage written off as ended.
+18. **A host behind a dead router is `Blocked`, never failed.** `ProbeScheduler.RecordAndNotify` asks
+    `PingTarget.JudgeFailure` before recording a failure; `RecordBlocked` moves no counter. A result
+    from the router older than the host's first failure proves nothing, so the router is asked before
+    the host is announced. Loops are never linked: hosts blaming each other would never be reported.
 
 WinUI 3 specifics — a `Window` is not a `FrameworkElement`, `dotnet publish` drops the app's
 `.pri`, `x:Name` fields are private, theme must be applied to the *content root* for Mica to follow,
