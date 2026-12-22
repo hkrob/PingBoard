@@ -127,6 +127,9 @@ public sealed class AlertDispatcher : IAsyncDisposable
         _outbox.Add(AlertPayload.From(transition, address));
     }
 
+    /// <summary>Queues a weekly summary. No event switch or cooldown applies to it.</summary>
+    public void EnqueueSummary(in AlertPayload payload) => _outbox.Add(payload);
+
     /// <summary>
     /// True when this target alerted too recently, in which case the alert is held until the window
     /// ends — see <see cref="_held"/>. A recovery is never held: it closes an alert the user has
@@ -303,9 +306,10 @@ public sealed class AlertDispatcher : IAsyncDisposable
     /// Sends one alert immediately and reports the result, for the settings dialog's Test button.
     /// Bypasses the queue and the cooldown — the user is standing there waiting for an answer.
     /// </summary>
-    public async Task<string?> SendTestAsync(AlertSettings settings, CancellationToken ct)
+    /// <param name="summary">Sent instead of the made-up alert, when given.</param>
+    public async Task<string?> SendTestAsync(AlertSettings settings, CancellationToken ct, AlertPayload? summary = null)
     {
-        var payload = new AlertPayload(
+        var payload = summary ?? new AlertPayload(
             Target: "test",
             Address: "0.0.0.0",
             Event: "down",

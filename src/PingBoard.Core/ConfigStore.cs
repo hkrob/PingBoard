@@ -107,6 +107,10 @@ public static class ConfigStore
             alerts.Events = NotifyPolicy.Parse(a.Get(NotifyEventsKey))
                 ?? NotifyPolicy.FromLegacyRemote(a.GetBool(LegacyNotifyOnRecovery, true), a.GetBool(LegacyNotifyOnDegraded, false));
             alerts.TimeoutMs = a.GetInt(nameof(AlertSettings.TimeoutMs), alerts.TimeoutMs);
+            alerts.WeeklySummary = a.GetBool(nameof(AlertSettings.WeeklySummary), false);
+            if (Enum.TryParse<DayOfWeek>(a.GetString(nameof(AlertSettings.WeeklySummaryDay), ""), ignoreCase: true, out var day))
+                alerts.WeeklySummaryDay = day;
+            alerts.WeeklySummaryHour = a.GetInt(nameof(AlertSettings.WeeklySummaryHour), alerts.WeeklySummaryHour);
         }
 
         alerts.Validate();
@@ -418,6 +422,9 @@ public static class ConfigStore
         section.Set(LegacyNotifyOnRecovery, (alerts.Events & NotifyEvents.Recovered) != 0);
         section.Set(LegacyNotifyOnDegraded, (alerts.Events & (NotifyEvents.Degraded | NotifyEvents.Certificate)) != 0);
         section.Set(nameof(AlertSettings.TimeoutMs), alerts.TimeoutMs);
+        section.Set(nameof(AlertSettings.WeeklySummary), alerts.WeeklySummary);
+        section.Set(nameof(AlertSettings.WeeklySummaryDay), alerts.WeeklySummaryDay.ToString());
+        section.Set(nameof(AlertSettings.WeeklySummaryHour), alerts.WeeklySummaryHour);
     }
 
     /// <param name="alerts">
@@ -701,11 +708,21 @@ public static class StateStore
         return result;
     }
 
+    /// <summary>When the last weekly summary went out, or null if there is none on record.</summary>
+    public static DateTimeOffset? LoadSummarySent(string path)
+    {
+        if (!File.Exists(path) && !File.Exists(path + ".bak")) return null;
+        try { return IniFile.LoadResilient(path).Find(SummarySection)?.GetDate(SummarySentKey); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private const string SummarySection = "WeeklySummary";
+    private const string SummarySentKey = "Sent";
     private const string HistoryKey = "History";
     private const string AvailabilityKey = "Availability";
     private const string LatencyKey = "Latency";
 
-    public static void Save(string path, IEnumerable<PingTarget> targets)
+    public static void Save(string path, IEnumerable<PingTarget> targets, DateTimeOffset? summarySent = null)
     {
         var ini = new IniFile();
         var first = true;
@@ -734,6 +751,9 @@ public static class StateStore
             if (availability.Length > 0) section.Set(AvailabilityKey, availability);
             if (latency.Length > 0) section.Set(LatencyKey, latency);
         }
+
+        if (summarySent is { } sent)
+            ini.GetOrAdd(SummarySection).Set(SummarySentKey, sent.ToString("o", CultureInfo.InvariantCulture));
 
         ini.SaveAtomic(path);
     }

@@ -68,7 +68,7 @@ public sealed class AlertOutbox : IAsyncDisposable
     public static readonly TimeSpan GiveUpAfter = TimeSpan.FromHours(24);
 
     private const string Header =
-        "queued,channel,state,attempts,last,note,target,address,event,status,when,seconds,threshold,host";
+        "queued,channel,state,attempts,last,note,target,address,event,status,when,seconds,threshold,host,text";
 
     /// <summary>
     /// The wait after each failure in a row; the last repeats. It stops growing at fifteen minutes
@@ -482,7 +482,8 @@ public sealed class AlertOutbox : IAsyncDisposable
         r.Payload.When.ToString("o", CultureInfo.InvariantCulture),
         r.Payload.OutageSeconds.ToString("0.###", CultureInfo.InvariantCulture),
         r.Payload.Threshold.ToString(CultureInfo.InvariantCulture),
-        Escape(r.Payload.Host));
+        Escape(r.Payload.Host),
+        Escape(r.Payload.Text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)));
 
     /// <summary>A server's error text can run over several lines; a record is one.</summary>
     private static string Escape(string value) =>
@@ -505,9 +506,19 @@ public sealed class AlertOutbox : IAsyncDisposable
         }
 
         record = new AlertRecord(id, channel,
-            new AlertPayload(f[6], f[7], f[8], f[9], when, seconds, threshold, f[13]),
+            new AlertPayload(f[6], f[7], f[8], f[9], when, seconds, threshold, f[13])
+                { Text = f.Count > 14 ? Lines(f[14]) : "" },
             queued, state, attempts, Time(f[4], out var last) ? last : null, f[5]);
         return true;
+
+        // One pass, so that a backslash typed before an "n" is not read as a line break.
+        static string Lines(string text)
+        {
+            var sb = new StringBuilder(text.Length);
+            for (var i = 0; i < text.Length; i++)
+                sb.Append(text[i] == '\\' && i + 1 < text.Length ? (text[++i] == 'n' ? '\n' : text[i]) : text[i]);
+            return sb.ToString();
+        }
 
         static bool Time(string text, out DateTimeOffset value) => DateTimeOffset.TryParse(
             text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out value);

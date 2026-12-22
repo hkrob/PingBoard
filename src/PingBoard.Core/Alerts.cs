@@ -57,6 +57,13 @@ public sealed class AlertSettings
 
     public int TimeoutMs { get; set; } = 10_000;
 
+    /// <summary>Whether to send <see cref="Core.WeeklySummary"/> to the channels above.</summary>
+    public bool WeeklySummary { get; set; }
+    public DayOfWeek WeeklySummaryDay { get; set; } = DayOfWeek.Monday;
+
+    /// <summary>Hour of the day, local time.</summary>
+    public int WeeklySummaryHour { get; set; } = 8;
+
     /// <summary>Clamps every value into a sane range. Applied after loading a hand-edited file.</summary>
     public void Validate()
     {
@@ -64,6 +71,8 @@ public sealed class AlertSettings
         SmtpPort = Math.Clamp(SmtpPort, 1, 65535);
         MinIntervalSeconds = Math.Clamp(MinIntervalSeconds, 0, 86_400);
         TimeoutMs = Math.Clamp(TimeoutMs, 1000, 120_000);
+        WeeklySummaryHour = Math.Clamp(WeeklySummaryHour, 0, 23);
+        if (!Enum.IsDefined(WeeklySummaryDay)) WeeklySummaryDay = DayOfWeek.Monday;
 
         WebhookUrl = WebhookUrl.Trim();
         SmtpHost = SmtpHost.Trim();
@@ -81,10 +90,13 @@ public sealed class AlertSettings
     /// dialog, or null when what is switched on is usable.
     /// </summary>
     public static string? WhyUnusable(
-        bool webhook, string url, bool email, string smtpHost, string from, string to)
+        bool webhook, string url, bool email, string smtpHost, string from, string to, bool weekly = false)
     {
         if (webhook && !IsHttpUrl(url.Trim()))
             return "The webhook is switched on but needs a full address starting with http:// or https://.";
+
+        if (weekly && !webhook && !email)
+            return "The weekly summary is switched on but needs a webhook or email to go to.";
 
         if (!email) return null;
         if (string.IsNullOrWhiteSpace(smtpHost)) return "Email is switched on but has no SMTP server.";
@@ -125,6 +137,9 @@ public readonly record struct AlertPayload(
 {
     /// <summary>Delivered well after the event, so the message has to say when that was.</summary>
     public bool Late { get; init; }
+
+    /// <summary>The whole message, over several lines, for a weekly summary. Empty for an alert.</summary>
+    public string Text { get; init; } = "";
 
     /// <summary>The event this one brings to an end, or null when it is not an ending.</summary>
     public string? Ends => Event switch
@@ -167,7 +182,9 @@ public readonly record struct AlertPayload(
     private string Where => Address.Length == 0 ? Target : $"{Target} ({Address})";
 
     /// <summary>One-line summary, used as the mail subject and as the webhook's <c>text</c> field.</summary>
-    public string Summary() => Late
+    public string Summary() => Event == WeeklySummary.EventName
+        ? $"{Host}: weekly summary, {Status}"
+        : Late
         ? $"{Headline()} (sent late: this was at {When.ToString("HH:mm 'on' d MMM", CultureInfo.InvariantCulture)})"
         : Headline();
 
@@ -198,6 +215,9 @@ public readonly record struct AlertPayload(
 
     public string Body()
     {
+        if (Text.Length > 0)
+            return $"{Summary()}\n\n{Text}\n\nSent by PingBoard on {Host}.\n".ReplaceLineEndings("\r\n");
+
         var sb = new StringBuilder();
         sb.AppendLine(Summary());
         sb.AppendLine();
@@ -235,7 +255,7 @@ public readonly record struct AlertPayload(
           .Append(OutageSeconds.ToString("0.#", CultureInfo.InvariantCulture)).Append(',');
         sb.Append("\"threshold\":").Append(Threshold.ToString(CultureInfo.InvariantCulture)).Append(',');
         Field(sb, "host", Host).Append(',');
-        Field(sb, "text", Summary());
+        Field(sb, "text", Text.Length > 0 ? $"{Summary()}\n{Text}" : Summary());
         sb.Append('}');
         return sb.ToString();
 

@@ -61,6 +61,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </para>
     /// </summary>
     private AlertSettings? _alertSettings;
+
+    /// <summary>When the last weekly summary went, or when it was switched on. Null while it is off.</summary>
+    private DateTimeOffset? _summarySent;
     /// <summary>
     /// Set when the config could not be read. The board is then empty because nothing was loaded,
     /// not because it is empty, and saving it would replace the real targets and thirty days of
@@ -93,7 +96,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         _autosaveTimer = dispatcher.CreateTimer();
         _autosaveTimer.Interval = TimeSpan.FromMilliseconds(AutosaveMs);
-        _autosaveTimer.Tick += (_, _) => SaveCountersIfDirty();
+        _autosaveTimer.Tick += (_, _) =>
+        {
+            SendSummaryIfDue();
+            SaveCountersIfDirty();
+        };
     }
 
     /// <summary>
@@ -308,6 +315,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var counters = StateStore.Load(statePath);
         var history = StateStore.LoadHistory(statePath);
         var availability = StateStore.LoadAvailability(statePath);
+        _summarySent = StateStore.LoadSummarySent(statePath);
 
         _scheduler = new ProbeScheduler(_settings);
         _scheduler.Transition += OnTransition;
@@ -1591,6 +1599,48 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public Task<string?> SendTestAlertAsync(AlertSettings alerts, CancellationToken ct) =>
         _alerts?.SendTestAsync(alerts, ct) ?? Task.FromResult<string?>("the engine is not running");
 
+    /// <summary>Sends a weekly summary now, for the button in the settings. Returns null on success.</summary>
+    public Task<string?> SendSummaryNowAsync(AlertSettings alerts, CancellationToken ct) =>
+        _alerts?.SendTestAsync(alerts, ct, BuildSummary(DateTimeOffset.Now))
+        ?? Task.FromResult<string?>("the engine is not running");
+
+    private AlertPayload BuildSummary(DateTimeOffset now)
+    {
+        // The journal holds a fixed number of transitions, and only this run's without the outage log.
+        var kept = Journal.Snapshot();
+        var partial = _outages is null
+            || (kept.Count >= TransitionJournal.Capacity && kept[0].When > now.AddDays(-7));
+
+        return WeeklySummary.Build(
+            [.. Rows.Select(r => (r.Target.Config.Name, r.Target.Availability))], Journal.Outages(now), partial, now);
+    }
+
+    private void SendSummaryIfDue()
+    {
+        if (_loadFailed || _alerts is null) return;
+
+        var now = DateTimeOffset.Now;
+        if (_alertSettings is not { WeeklySummary: true, AnyEnabled: true } alerts)
+        {
+            _summarySent = null;
+            return;
+        }
+
+        // Just switched on: the first one goes at the next time chosen, not at once for one gone by.
+        if (_summarySent is not { } last)
+        {
+            _summarySent = now;
+            SaveCounters();
+            return;
+        }
+
+        if (!WeeklySummary.IsDue(last, now, alerts.WeeklySummaryDay, alerts.WeeklySummaryHour)) return;
+
+        _alerts.EnqueueSummary(BuildSummary(now));
+        _summarySent = now;
+        SaveCounters();
+    }
+
     /// <summary>Every webhook and email alert on record, newest first.</summary>
     public IReadOnlyList<AlertRecord> AlertHistory() => _alerts?.Outbox.Snapshot() ?? [];
 
@@ -1639,7 +1689,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public async Task SaveConfigAsAsync(string path)
     {
         ConfigStore.Save(path, _settings, Rows.Select(r => r.Target.Config), _alertSettings, _tabs, _sites);
-        StateStore.Save(ConfigStore.StatePathFor(path), Rows.Select(r => r.Target));
+        StateStore.Save(ConfigStore.StatePathFor(path), Rows.Select(r => r.Target), _summarySent);
 
         if (_settings.OutageLogEnabled)
             new OutageStore(ConfigStore.OutagePathFor(path)).Rewrite(Journal.SnapshotForPersist());
@@ -1667,7 +1717,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         try
         {
-            StateStore.Save(ConfigStore.StatePathFor(ConfigPath), Rows.Select(r => r.Target));
+            StateStore.Save(ConfigStore.StatePathFor(ConfigPath), Rows.Select(r => r.Target), _summarySent);
             _countersDirty = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

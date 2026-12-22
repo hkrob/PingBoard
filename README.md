@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 673 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 700 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -543,6 +543,18 @@ board.
 A sink that fails is also reported in the status bar. An alerting path that breaks quietly is the
 worst state this app can be in — the board looks healthy and you believe you will be told when it
 is not.
+
+### Weekly summary
+
+⚙ → **Settings…** → *Send alerts to a webhook or by email* → **Send a weekly summary** sends one
+message a week with the average uptime, the hosts with the lowest, the longest outages and the
+slowest hosts. Choose the day and hour (Monday 08:00 to begin with), and press **Send one now** to
+see what it looks like. It is off until you switch it on, and goes to the same webhook and email as
+the alerts, with the same retries and a line in the alert history.
+
+If the PC was off or asleep at that time, it is sent when PingBoard next runs, up to three days
+late. When part of the week was not watched, the message says how much was. Outages come from the
+outage log; with that switched off, or after a very eventful week, it says "at least".
 
 ---
 
