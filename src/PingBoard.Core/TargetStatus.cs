@@ -160,6 +160,13 @@ public static class TargetStatusExtensions
         or TargetStatus.HttpError;
 
     /// <summary>
+    /// True when the target sent something back, even a refusal or an error page. The network up to
+    /// it works, so nothing in front of it can be the reason.
+    /// </summary>
+    public static bool Answered(this TargetStatus s) =>
+        s.IsOk() || s is TargetStatus.Refused or TargetStatus.HttpError;
+
+    /// <summary>
     /// True when nothing is known about the target itself, so counters must not move: it is not being
     /// probed, or what stands in front of it is down.
     /// </summary>

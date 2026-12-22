@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 669 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 673 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -374,6 +374,8 @@ stays OK. When the router comes back, everything behind it is checked at once.
 - **A host that fails while its router answers is reported as usual.** If the router has not been
   checked since the host stopped answering, it is checked first, so an alert can come a moment later.
   Failed checks wait for that answer too, and are counted only if they were the host's own.
+- **A refused connection or an HTTP error is always the host's own.** It was reached, so its router is
+  not to blame. Nor does a router that refuses its own check hold anything back.
 - **A paused router excuses nobody**, though one further up still can. A router in a maintenance
   window or on a muted tab sends no alert, and neither do the hosts behind it while it is down.
 

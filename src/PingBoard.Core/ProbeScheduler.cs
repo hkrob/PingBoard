@@ -429,8 +429,8 @@ public sealed class ProbeScheduler : IAsyncDisposable
 
         // Its own failures after all. Not announced when it has answered since: a "down" and a
         // "recovered" in the same instant, both already over, are not worth anyone's attention.
-        var answered = result.Status.IsOk();
-        foreach (var held in target.TakeHeld(answered)) Apply(target, epoch, held, settings, announce: !answered);
+        foreach (var held in target.TakeHeld(result.Status.Answered()))
+            Apply(target, epoch, held, settings, announce: !result.Status.IsOk());
 
         Apply(target, epoch, result, settings, announce: true);
     }
@@ -445,7 +445,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
         // closes — or when the tab is unmuted — raises the alert then rather than never.
         var quiet = !announce || target.TabMuted || target.InMaintenance(result.When);
 
-        var wasReachable = target.Status.IsOk();
+        var wasReachable = target.Status.Answered();
 
         var transition = target.Record(
             result,
@@ -457,7 +457,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
 
         // It answers again, so whatever was waiting behind it can be asked at once rather than when
         // its own interval, which may be an hour, comes round.
-        if (!wasReachable && result.Status.IsOk())
+        if (!wasReachable && result.Status.Answered())
         {
             foreach (var other in Targets)
                 if (other.Status == TargetStatus.Blocked && ReferenceEquals(other.ActiveUpstream, target))

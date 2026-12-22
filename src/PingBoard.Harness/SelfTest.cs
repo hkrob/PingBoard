@@ -3924,6 +3924,28 @@ internal static class SelfTest
         var moved = held.Config.Clone(); moved.Address = "192.0.2.9"; held.UpdateConfig(moved);
         Check("held: and nobody's once the host was edited", held.TakeHeld(answered: false).Length == 0);
 
+        edge.Record(Hit(65), 3);
+        held.Hold(Miss(62), held.Epoch);
+        held.ForceStatus(TargetStatus.Suspended);
+        Check("held: sleep forgets them, and when they began",
+            Judge(held, 70) == UpstreamVerdict.AskFirst && held.TakeHeld(answered: false).Length == 0);
+        held.Hold(Miss(75), held.Epoch);
+        held.TakeHeld(answered: true);
+        held.RecordBlocked(Miss(80), certain: false);
+        held.TakeHeld(answered: true);
+        held.Hold(Miss(90), held.Epoch);
+        Check("held: a suspicion ends when the host answers", held.TakeHeld(answered: true).Length == 1);
+
+        // Being turned away is an answer: the way there works.
+        ProbeResult Turned(TargetStatus how, long tick) => ProbeResult.Fail(how, tick, now);
+        for (var i = 0; i < 3; i++) edge.Record(Miss(100 + i), 3);
+        Check("behind: a host that refuses or errors was reached, whatever its router says",
+            held.JudgeFailure(Turned(TargetStatus.Refused, 110), settings) == UpstreamVerdict.OwnFailure
+            && held.JudgeFailure(Turned(TargetStatus.HttpError, 110), settings) == UpstreamVerdict.OwnFailure);
+        edge.Record(Turned(TargetStatus.Refused, 120), 3);
+        Check("behind: a router that refuses its own check still lets others through",
+            Judge(held, 115) == UpstreamVerdict.OwnFailure);
+
         // Down in its own right before the router went: still open, and closed by its next reply.
         for (var i = 0; i < 3; i++) pc.Record(Miss(800 + i), 3);
         pc.RecordBlocked(Miss(900), certain: true);
@@ -3955,28 +3977,62 @@ internal static class SelfTest
             ConfigStore.Load(path).Targets is [{ Behind: "" }, { Behind: "r #1" }]);
     }
 
+    /// <summary>A web server that can stop answering while still accepting, which is a timeout on every system.</summary>
+    private sealed class MuteableServer : IDisposable
+    {
+        private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+        private volatile bool _mute;
+
+        public MuteableServer()
+        {
+            _listener.Start();
+            Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(async () =>
+            {
+                try { while (true) _ = ServeAsync(await _listener.AcceptTcpClientAsync()); }
+                catch { /* stopped */ }
+            });
+        }
+
+        public int Port { get; }
+        public bool Mute { set => _mute = value; }
+
+        private async Task ServeAsync(System.Net.Sockets.TcpClient client)
+        {
+            using (client)
+            {
+                try
+                {
+                    var stream = client.GetStream();
+                    var buffer = new byte[4096];
+                    if (await stream.ReadAsync(buffer) == 0) return;
+                    if (_mute) { while (await stream.ReadAsync(buffer) > 0) { } return; }
+                    await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+                }
+                catch { /* the probe gave up */ }
+            }
+        }
+
+        public void Dispose() => _listener.Stop();
+    }
+
     /// <summary>The same through the running engine, with real sockets and a router checked less often than its hosts.</summary>
     private static void OneRouterOutageIsOneAlert()
     {
-        static System.Net.Sockets.TcpListener Listen(int port = 0)
-        {
-            var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
-            l.Start();
-            return l;
-        }
-        static int Port(System.Net.Sockets.TcpListener l) => ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+        using var routerServer = new MuteableServer();
+        using var oneServer = new MuteableServer();
+        using var twoServer = new MuteableServer();
+        MuteableServer[] all = [routerServer, oneServer, twoServer];
 
-        var sockets = new[] { Listen(), Listen(), Listen() };
-        var ports = sockets.Select(Port).ToArray();
-        var settings = new Settings { IntervalMs = 250, TimeoutMs = 200, FailuresBeforeDown = 2 };
-        PingTarget Host(int i, string name, string behind, int interval) => new(new TargetConfig
+        var settings = new Settings { IntervalMs = 250, TimeoutMs = 400, FailuresBeforeDown = 2 };
+        PingTarget Host(MuteableServer server, string name, string behind, int interval) => new(new TargetConfig
         {
-            Name = name, Address = "127.0.0.1", Probe = ProbeKind.Tcp, Port = ports[i], Behind = behind, IntervalMs = interval,
+            Name = name, Address = "127.0.0.1", Probe = ProbeKind.Http, Port = server.Port, Behind = behind, IntervalMs = interval,
         }, settings);
 
-        var router = Host(0, "router", "", 4000);
-        var one = Host(1, "one", "router", 250);
-        var two = Host(2, "two", "router", 250);
+        var router = Host(routerServer, "router", "", 4000);
+        var one = Host(oneServer, "one", "router", 250);
+        var two = Host(twoServer, "two", "router", 250);
 
         var events = new List<string>();
         var scheduler = new ProbeScheduler(settings);
@@ -3994,15 +4050,15 @@ internal static class SelfTest
         Until(() => router.Status.IsOk() && one.Status.IsOk() && two.Status.IsOk());
 
         // Only one host goes: the router is asked, answers, and the host is announced.
-        sockets[1].Stop();
+        oneServer.Mute = true;
         Check("behind: a host that fails alone is announced", Until(() => Events() == "one down"));
-        sockets[1] = Listen(ports[1]);
+        oneServer.Mute = false;
         Check("behind: and its recovery too", Until(() => Events() == "one down, one up"));
 
         var before = one.Counters.NokCount + two.Counters.NokCount;
 
         // The router goes, and everything with it. Its hosts notice first: they are asked 16 times as often.
-        foreach (var l in sockets) l.Stop();
+        foreach (var server in all) server.Mute = true;
         Check("behind: the router alone is announced", Until(() => Events() == "one down, one up, router down"));
         Until(() => one.Status == TargetStatus.Blocked && two.Status == TargetStatus.Blocked);
         Thread.Sleep(700);
@@ -4010,12 +4066,11 @@ internal static class SelfTest
             one.Status == TargetStatus.Blocked && two.Status == TargetStatus.Blocked && Events() == "one down, one up, router down");
         Check("behind: and not one failure is charged to them", one.Counters.NokCount + two.Counters.NokCount == before);
 
-        for (var i = 0; i < sockets.Length; i++) sockets[i] = Listen(ports[i]);
+        foreach (var server in all) server.Mute = false;
         Until(() => router.Status.IsOk() && one.Status.IsOk() && two.Status.IsOk());
         Check("behind: one recovery closes it", Events() == "one down, one up, router down, router up");
 
         scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        foreach (var l in sockets) l.Stop();
     }
 
     private static void Check(string name, bool ok)

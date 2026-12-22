@@ -448,17 +448,18 @@ public sealed class PingTarget : IDisposable
     /// </summary>
     public UpstreamVerdict JudgeFailure(in ProbeResult failure, Settings settings)
     {
-        if (ActiveUpstream is not { } upstream) return UpstreamVerdict.OwnFailure;
+        if (failure.Status.Answered() || ActiveUpstream is not { } upstream) return UpstreamVerdict.OwnFailure;
 
         long began;
-        lock (_gate) began = _downSinceTick ?? (_held.Count > 0 ? _held[0].TickMs : failure.TickMs);
+        lock (_gate) began = _downSinceTick ?? (_held.Count > 0 && _heldEpoch == Epoch ? _held[0].TickMs : failure.TickMs);
 
         lock (upstream._gate)
         {
             if (upstream._status == TargetStatus.Blocked)
                 return upstream._blockedForCertain ? UpstreamVerdict.BlockedForCertain : UpstreamVerdict.Blocked;
 
-            if (upstream._status.IsFailure())
+            // One that refuses its own check, or answers it with an error, still passes traffic on.
+            if (upstream._status.IsFailure() && !upstream._status.Answered())
                 return upstream._downFired || upstream._consecutiveFailures >= upstream.FailuresBeforeDownFrom(settings)
                     ? UpstreamVerdict.BlockedForCertain
                     : UpstreamVerdict.Blocked;
@@ -502,10 +503,14 @@ public sealed class PingTarget : IDisposable
     {
         lock (_gate)
         {
-            if (_held.Count == 0) return [];
-            ProbeResult[] taken = _heldEpoch != Epoch || (answered && _heldSuspect) ? [] : [.. _held];
-            _held.Clear();
+            // Before the early return: a suspicion left over from a router's one lost reply would
+            // excuse this target's next one.
+            var suspect = _heldSuspect;
             _heldSuspect = false;
+            if (_held.Count == 0) return [];
+
+            ProbeResult[] taken = _heldEpoch != Epoch || (answered && suspect) ? [] : [.. _held];
+            _held.Clear();
             return taken;
         }
     }
