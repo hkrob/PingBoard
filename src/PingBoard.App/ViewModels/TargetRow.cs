@@ -349,7 +349,10 @@ public sealed partial class TargetRow : ObservableObject
 
         Tags = Target.Config.Tags.Count > 0 ? string.Join(", ", Target.Config.Tags) : "—";
 
-        StatusLabel = s.Status.Label();
+        // Says behind what: with two routers down, the word alone leaves you to work out which.
+        StatusLabel = s.Status == TargetStatus.Blocked && Target.ActiveUpstream?.Config.Name is { } front
+            ? $"{s.Status.Label()} {(front.Length > 14 ? front[..13] + "…" : front)}"
+            : s.Status.Label();
         StatusGlyph = s.Status.Glyph();
         ThemeKey = s.Status.BrushKey();
         RefreshTrace();
@@ -359,7 +362,7 @@ public sealed partial class TargetRow : ObservableObject
         RowOpacity = s.Status switch
         {
             TargetStatus.Paused or TargetStatus.Suspended => 0.45,
-            TargetStatus.Blocked => 0.7,
+            TargetStatus.Blocked => 0.85,
             _ => 1.0,
         };
 

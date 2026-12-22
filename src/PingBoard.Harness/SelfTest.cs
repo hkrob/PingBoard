@@ -3910,6 +3910,20 @@ internal static class SelfTest
         Check("behind: nothing is counted while blocked", s is { Status: TargetStatus.Blocked, OkCount: 1, NokCount: 1, ConsecutiveFailures: 0, DownFor: null });
         Check("behind: and the first good reply is no \"recovery\"", pc.Record(Hit(700), 3) is null);
 
+        // Failures held until the router has been asked.
+        var edge = Host("edge"); var held = Host("held", "edge");
+        HostDependencies.Link([edge, held]);
+        held.Hold(Miss(10), held.Epoch); held.Hold(Miss(20), held.Epoch);
+        Check("held: they are not counted meanwhile", held.Counters.Total == 0);
+        edge.Record(Hit(15), 3);
+        Check("held: an answer since the first of them settles it", Judge(held, 30) == UpstreamVerdict.OwnFailure);
+        Check("held: then all are handed back, in order", held.TakeHeld(answered: false) is [{ TickMs: 10 }, { TickMs: 20 }]);
+        held.Hold(Miss(40), held.Epoch); held.RecordBlocked(Miss(50), certain: false);
+        Check("held: they are the router's if it lost replies too", held.TakeHeld(answered: true).Length == 0);
+        held.Hold(Miss(60), held.Epoch);
+        var moved = held.Config.Clone(); moved.Address = "192.0.2.9"; held.UpdateConfig(moved);
+        Check("held: and nobody's once the host was edited", held.TakeHeld(answered: false).Length == 0);
+
         // Down in its own right before the router went: still open, and closed by its next reply.
         for (var i = 0; i < 3; i++) pc.Record(Miss(800 + i), 3);
         pc.RecordBlocked(Miss(900), certain: true);
@@ -3985,6 +3999,8 @@ internal static class SelfTest
         sockets[1] = Listen(ports[1]);
         Check("behind: and its recovery too", Until(() => Events() == "one down, one up"));
 
+        var before = one.Counters.NokCount + two.Counters.NokCount;
+
         // The router goes, and everything with it. Its hosts notice first: they are asked 16 times as often.
         foreach (var l in sockets) l.Stop();
         Check("behind: the router alone is announced", Until(() => Events() == "one down, one up, router down"));
@@ -3992,6 +4008,7 @@ internal static class SelfTest
         Thread.Sleep(700);
         Check("behind: its hosts are marked and stay silent",
             one.Status == TargetStatus.Blocked && two.Status == TargetStatus.Blocked && Events() == "one down, one up, router down");
+        Check("behind: and not one failure is charged to them", one.Counters.NokCount + two.Counters.NokCount == before);
 
         for (var i = 0; i < sockets.Length; i++) sockets[i] = Listen(ports[i]);
         Until(() => router.Status.IsOk() && one.Status.IsOk() && two.Status.IsOk());

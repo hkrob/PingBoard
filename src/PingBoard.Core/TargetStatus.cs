@@ -200,6 +200,7 @@ public static class TargetStatusExtensions
         TargetStatus.DnsFail => "StatusDnsBrush",
         TargetStatus.Refused or TargetStatus.HttpError => "StatusRefusedBrush",
         TargetStatus.Degraded => "StatusDegradedBrush",
+        TargetStatus.Blocked => "StatusBlockedBrush",
         _ => "StatusIdleBrush",
     };
 

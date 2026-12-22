@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 663 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 669 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -367,14 +367,13 @@ Set it with **Behind** in the target dialog, or select any number of rows, right
 **Set what … are behind…**. Chains work (a host behind a switch behind a router), and a choice that
 would make a loop is not offered. In the file it is `Behind=core-router` under the target.
 
-While the router is down, a host behind it that does not answer reads **BEHIND**. It sends no alert,
+While the router is down, a host behind it that does not answer reads **BEHIND** and the router's name. It sends no alert,
 opens no outage, and the time does not count against its availability. A host that still answers
 stays OK. When the router comes back, everything behind it is checked at once.
 
 - **A host that fails while its router answers is reported as usual.** If the router has not been
   checked since the host stopped answering, it is checked first, so an alert can come a moment later.
-- The one or two failed checks before the router is known to be failing still count in the host's
-  own figures.
+  Failed checks wait for that answer too, and are counted only if they were the host's own.
 - **A paused router excuses nobody**, though one further up still can. A router in a maintenance
   window or on a muted tab sends no alert, and neither do the hosts behind it while it is down.
 

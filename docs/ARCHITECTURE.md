@@ -210,8 +210,8 @@ for weeks.
     every running outage written off as ended.
 18. **A host behind a dead router is `Blocked`, never failed.** `ProbeScheduler.RecordAndNotify` asks
     `PingTarget.JudgeFailure` before recording a failure; `RecordBlocked` moves no counter. A result
-    from the router older than the host's first failure proves nothing, so the router is asked before
-    the host is announced. Loops are never linked: hosts blaming each other would never be reported.
+    from the router older than the host's first failure proves nothing, so the failure is held (`PingTarget.Hold`)
+    until the router has been asked, then counted or dropped. Loops are never linked: hosts blaming each other would never be reported.
 
 WinUI 3 specifics — a `Window` is not a `FrameworkElement`, `dotnet publish` drops the app's
 `.pri`, `x:Name` fields are private, theme must be applied to the *content root* for Mica to follow,

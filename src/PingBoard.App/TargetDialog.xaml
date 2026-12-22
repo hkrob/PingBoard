@@ -11,7 +11,7 @@
     DefaultButton="Primary">
 
     <ScrollViewer>
-        <StackPanel Spacing="12" MinWidth="380">
+        <StackPanel Spacing="12" MinWidth="380" Padding="0,0,16,0">
 
             <TextBox x:Name="AddressBox"
                      Header="IP address or hostname"
@@ -93,7 +93,7 @@
                       Width="240"
                       HorizontalAlignment="Left" />
             <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
-                       Text="The router or switch this is reached through. While that is down you get one alert, for it; this one reads BEHIND, sends none, and the time does not count against it. To set many at once, select them on the board and right-click." />
+                       Text="The router or switch this is reached through. If it goes down, you get one alert, for the router. This target shows BEHIND, sends no alert, and the time is not counted as its outage. To set many at once, select them on the board and right-click." />
 
             <AutoSuggestBox x:Name="TagsBox"
                             Header="Tags (optional)"

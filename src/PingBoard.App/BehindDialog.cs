@@ -11,7 +11,7 @@ namespace PingBoard.App;
 /// </summary>
 public static class BehindDialog
 {
-    private const string Nothing = "Nothing";
+    private const string Nothing = "none";
 
     /// <summary>The choices for a set of targets: every other one that would not make a loop.</summary>
     public static void Fill(ComboBox box, MainViewModel vm, IReadOnlyCollection<string> hosts, string current)
@@ -34,13 +34,23 @@ public static class BehindDialog
     /// <summary>The name chosen, or empty for nothing.</summary>
     public static string Read(ComboBox box) => box.SelectedIndex > 0 ? (string)box.SelectedItem : "";
 
+    /// <summary>Named, not only counted: saving this for the wrong host would silence its alerts.</summary>
+    private static string Names(IReadOnlyList<TargetRow> rows)
+    {
+        if (rows.Count == 1) return $"{rows[0].Name} is";
+
+        var shown = rows.Count > 4 ? 3 : rows.Count - 1;
+        var last = rows.Count > 4 ? $"{rows.Count - shown} more" : rows[^1].Name;
+        return $"{string.Join(", ", rows.Take(shown).Select(r => r.Name))} and {last} are";
+    }
+
     public static async Task ShowAsync(XamlRoot root, MainViewModel vm, IReadOnlyList<TargetRow> rows)
     {
         if (rows.Count == 0) return;
 
         var box = new ComboBox
         {
-            Header = rows.Count == 1 ? "This target is reached through" : $"These {rows.Count} targets are reached through",
+            Header = new TextBlock { Text = $"{Names(rows)} reached through", TextWrapping = TextWrapping.Wrap, MaxWidth = 380 },
             MinWidth = 320,
         };
 
@@ -53,12 +63,14 @@ public static class BehindDialog
             box.PlaceholderText = "Different for each";
         }
 
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Reached through");
+
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(box);
         body.Children.Add(new TextBlock
         {
-            Text = "Choose the router or switch in front. While it is down you get one alert, for it. "
-                + "Targets behind it read BEHIND, send no alerts, and the time does not count against them.",
+            Text = "If that router or switch goes down, you get one alert, for the router. The targets behind "
+                + "it show BEHIND, send no alerts, and the time is not counted as their outage.",
             TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.65, MaxWidth = 380,
             HorizontalAlignment = HorizontalAlignment.Left,
         });

@@ -451,7 +451,7 @@ public sealed class PingTarget : IDisposable
         if (ActiveUpstream is not { } upstream) return UpstreamVerdict.OwnFailure;
 
         long began;
-        lock (_gate) began = _downSinceTick ?? failure.TickMs;
+        lock (_gate) began = _downSinceTick ?? (_held.Count > 0 ? _held[0].TickMs : failure.TickMs);
 
         lock (upstream._gate)
         {
@@ -464,6 +464,49 @@ public sealed class PingTarget : IDisposable
                     : UpstreamVerdict.Blocked;
 
             return upstream._lastResultTick < began ? UpstreamVerdict.AskFirst : UpstreamVerdict.OwnFailure;
+        }
+    }
+
+    /// <summary>
+    /// Failures whose cause is not known yet, because what this target sits behind has not answered
+    /// since they began. Counted if it does and dropped if it does not: a router's outage must not
+    /// show up in the figures of everything behind it. Bounded, and in practice one or two.
+    /// </summary>
+    private readonly List<ProbeResult> _held = [];
+    private const int MaxHeld = 32;
+    private int _heldEpoch;
+
+    /// <summary>Set once what stands in front has missed a reply too: the held failures are then likely its own.</summary>
+    private bool _heldSuspect;
+
+    /// <summary>Keeps a failure back until <see cref="TakeHeld"/> can say whose it was.</summary>
+    public void Hold(in ProbeResult failure, int epoch)
+    {
+        lock (_gate)
+        {
+            if (epoch != Epoch) return;
+            if (_heldEpoch != epoch) { _held.Clear(); _heldSuspect = false; }
+            _heldEpoch = epoch;
+            if (_held.Count < MaxHeld) _held.Add(failure);
+        }
+    }
+
+    /// <summary>
+    /// The failures to count now, oldest first, leaving none held.
+    /// </summary>
+    /// <param name="answered">
+    /// This target answered. What was held is then a lost reply of its own, unless what it sits
+    /// behind was losing them at the same time.
+    /// </param>
+    public ProbeResult[] TakeHeld(bool answered)
+    {
+        lock (_gate)
+        {
+            if (_held.Count == 0) return [];
+            ProbeResult[] taken = _heldEpoch != Epoch || (answered && _heldSuspect) ? [] : [.. _held];
+            _held.Clear();
+            _heldSuspect = false;
+            return taken;
         }
     }
 
@@ -488,7 +531,11 @@ public sealed class PingTarget : IDisposable
             _lastResultTick = result.TickMs;
             _blockedForCertain = certain;
 
+            _heldSuspect = true;
             if (!certain) return;
+
+            _held.Clear();
+            _heldSuspect = false;
             _consecutiveFailures = 0;
             if (!_downFired) _downSinceTick = null;
         }
@@ -877,6 +924,8 @@ public sealed class PingTarget : IDisposable
         lock (_gate)
         {
             _history.Clear();
+            _held.Clear();
+            _heldSuspect = false;
             Availability.Clear();
             Counters.OkCount = 0;
             Counters.NokCount = 0;
