@@ -283,7 +283,7 @@ public sealed class TransitionJournal
 
     /// <summary>
     /// Ends every outage still open for <paramref name="target"/>, because the board has stopped
-    /// watching it — removed, paused, renamed, or its tab switched off.
+    /// watching it — removed, paused, or its tab switched off.
     /// <para>
     /// Without this such an outage can never close: no probe will ever record the recovery, so the
     /// outage log showed it as "ongoing" for as long as the journal kept it, its duration growing
@@ -293,7 +293,7 @@ public sealed class TransitionJournal
     /// </para>
     /// </summary>
     /// <returns>The closing entries added, so the caller can persist them alongside the rest.</returns>
-    public IReadOnlyList<StateTransition> CloseOpen(string target, DateTimeOffset when)
+    public IReadOnlyList<StateTransition> CloseOpen(string target, DateTimeOffset when, TransitionKind? only = null)
     {
         lock (_gate)
         {
@@ -302,6 +302,7 @@ public sealed class TransitionJournal
             foreach (var (key, open) in _open)
             {
                 if (!string.Equals(key.Target, target, StringComparison.OrdinalIgnoreCase)) continue;
+                if (only is { } kind && key.Kind != kind) continue;
 
                 var lasted = when > open.When ? when - open.When : TimeSpan.Zero;
                 closing.Add(new StateTransition(

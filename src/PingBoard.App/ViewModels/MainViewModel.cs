@@ -60,6 +60,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </para>
     /// </summary>
     private AlertSettings? _alertSettings;
+    /// <summary>
+    /// Set when the config could not be read. The board is then empty because nothing was loaded,
+    /// not because it is empty, and saving it would replace the real targets and thirty days of
+    /// history with nothing. Every save is refused until a board has loaded.
+    /// </summary>
+    private bool _loadFailed;
+
+    /// <summary>
+    /// Held while a transition is added to the journal and its file, so the two agree. Transitions
+    /// arrive on several threads at once, and a compaction between another's two steps lost or
+    /// repeated that entry on disk.
+    /// </summary>
+    private readonly Lock _recordGate = new();
+
     private bool _countersDirty;
     private bool _disposed;
 
@@ -237,10 +251,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             config = ConfigStore.Load(configPath);
             _alertSettings = config.Alerts;
+            _loadFailed = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowBanner($"Could not read {Path.GetFileName(configPath)} — {ex.Message}");
+            _loadFailed = true;
+            ShowBanner($"Could not read {Path.GetFileName(configPath)}, so nothing is being monitored and nothing "
+                + $"will be saved over it. Open it again from the ⋯ menu. ({ex.Message})");
             config = new BoardConfig(new Settings(), []);
 
             // Null, not the fallback defaults: a later autosave must preserve the alert section we
@@ -500,8 +517,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     public void ClearOutages()
     {
-        Journal.Clear();
-        _outages?.Rewrite([]);
+        lock (_recordGate)
+        {
+            Journal.Clear();
+            _outages?.Rewrite([]);
+        }
         _outageHistoryDirty = true;
     }
 
@@ -517,20 +537,25 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         _countersDirty = true;
         _log?.Write(transition);
-        Journal.Add(transition);
-        _outageHistoryDirty = true;
 
-        // Appended one line at a time rather than rewritten, so a power cut costs the last
-        // transition instead of the whole file. Compaction happens when the file has grown past
-        // twice what the journal can hold, which on a healthy board is never.
-        if (_outages is not null)
+        lock (_recordGate)
         {
-            _outages.Append(transition);
-            // SnapshotForPersist, not Snapshot: compaction must keep the open outages the ring has
-            // already evicted, or the file loses on disk exactly what the pinned set protects in
-            // memory.
-            if (_outages.NeedsCompaction) _outages.Rewrite(Journal.SnapshotForPersist());
+            Journal.Add(transition);
+
+            // Appended one line at a time rather than rewritten, so a power cut costs the last
+            // transition instead of the whole file. Compaction happens when the file has grown past
+            // twice what the journal can hold, which on a healthy board is never.
+            if (_outages is { } store)
+            {
+                store.Append(transition);
+                // SnapshotForPersist, not Snapshot: compaction must keep the open outages the ring has
+                // already evicted, or the file loses on disk exactly what the pinned set protects in
+                // memory.
+                if (store.NeedsCompaction) store.Rewrite(Journal.SnapshotForPersist());
+            }
         }
+
+        _outageHistoryDirty = true;
 
         // Queued, not sent, and deliberately from this threadpool thread rather than the
         // dispatcher: an unreachable SMTP server blocks for its full TCP timeout, and putting that
@@ -909,11 +934,24 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (config is not null) _tabs.Remove(config);
         Tabs.Remove(tab);
 
+        // The board may have no General tab: every host can have been filed under a tab of its own.
+        // Its hosts were then moved to a tab that was not in the strip, and with one other tab left
+        // the strip hid itself, so that tab's hosts could not be reached either.
+        if (_tabs.Count == 0 || Rows.Any(r => string.Equals(
+                TabConfig.Normalise(r.Target.Config.Tab), tab.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            EnsureTab(TabConfig.DefaultName);
+        }
+
         RepointTargets(tab.Name, "");
         ColumnLayout.Instance.DeleteTab(tab.Name, TabConfig.DefaultName);
 
         if (string.Equals(_selectedTab, tab.Name, StringComparison.OrdinalIgnoreCase))
-            _selectedTab = TabConfig.DefaultName;
+        {
+            _selectedTab = _tabs.Any(t => string.Equals(t.Name, TabConfig.DefaultName, StringComparison.OrdinalIgnoreCase))
+                ? TabConfig.DefaultName : _tabs[0].Name;
+            ColumnLayout.Instance.SwitchToTab(_selectedTab);
+        }
 
         // Rows land in General, which may itself be switched off.
         var wereActive = Rows.Where(r => r.Target.IsActive).ToList();
@@ -1081,17 +1119,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         // Sorting by status puts what is broken at the top, which is the only ordering that
         // matters when something is wrong.
-        static int Rank(TargetRow row) => row.Snapshot.Status switch
-        {
-            TargetStatus.Unreachable => 0,
-            TargetStatus.DnsFail => 1,
-            TargetStatus.Refused => 2,
-            TargetStatus.Timeout => 3,
-            TargetStatus.Unknown => 4,
-            TargetStatus.Suspended => 5,
-            TargetStatus.Paused => 6,
-            _ => 7,
-        };
+        static int Rank(TargetRow row) => row.Snapshot.Status.SortRank();
     }
 
     /// <summary>Orders addresses numerically, so .9 sorts before .10 rather than after it.</summary>
@@ -1230,13 +1258,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         ApplyTabStateToTargets();
 
-        // Paused, moved into a switched-off tab, or renamed: in each case no probe will ever record
-        // a recovery under the old identity, so an outage open under it is closed now.
-        if ((wasActive && !row.Target.IsActive)
-            || !string.Equals(oldName, config.Name, StringComparison.OrdinalIgnoreCase))
-        {
-            CloseOutagesFor(oldName);
-        }
+        // A renamed host is the same host: its history, and an outage still running, go with it.
+        if (!string.Equals(oldName, config.Name, StringComparison.Ordinal)) RenameOutages(oldName, config.Name);
+
+        // Paused, or moved into a switched-off tab: no probe will ever record a recovery, so an open
+        // outage is closed now.
+        if (wasActive && !row.Target.IsActive) CloseOutagesFor(config.Name);
 
         SaveConfig();
         ApplySort();
@@ -1269,11 +1296,57 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     private void CloseOutagesFor(string targetName)
     {
-        _outageHistoryDirty = true;
-        var closing = Journal.CloseOpen(targetName, DateTimeOffset.Now);
-        if (_outages is null) return;
+        _alerts?.Forget(targetName);
 
-        foreach (var transition in closing) _outages.Append(transition);
+        lock (_recordGate)
+        {
+            var closing = Journal.CloseOpen(targetName, DateTimeOffset.Now);
+            if (_outages is not null)
+                foreach (var transition in closing) _outages.Append(transition);
+        }
+
+        _outageHistoryDirty = true;
+    }
+
+    private void RenameOutages(string from, string to)
+    {
+        lock (_recordGate)
+        {
+            Journal.Rename(from, to);
+            _outages?.Rewrite(Journal.SnapshotForPersist());
+        }
+
+        _outageHistoryDirty = true;
+    }
+
+    /// <summary>
+    /// Joins the outage file again after the log was switched off and back on.
+    /// <para>
+    /// Neither side is complete: the file misses whatever happened while the log was off, and a
+    /// board started with it off has never read the file. Appending to the file as it stood left a
+    /// host that had recovered in between open for good, and the next launch announced a recovery
+    /// that was days old. Anything still open that its target is not actually in is ended here.
+    /// </para>
+    /// </summary>
+    private OutageStore RejoinOutageLog()
+    {
+        var store = new OutageStore(ConfigStore.OutagePathFor(ConfigPath));
+
+        lock (_recordGate)
+        {
+            Journal.Restore(TransitionJournal.Merge(store.Load(), Journal.SnapshotForPersist()));
+
+            foreach (var open in Journal.OpenOutages())
+            {
+                var row = Rows.FirstOrDefault(r => string.Equals(r.Name, open.TargetName, StringComparison.OrdinalIgnoreCase));
+                if (row?.Target.HasAnnounced(open.Kind) != true) Journal.CloseOpen(open.TargetName, DateTimeOffset.Now, open.Kind);
+            }
+
+            store.Rewrite(Journal.SnapshotForPersist());
+        }
+
+        _outageHistoryDirty = true;
+        return store;
     }
 
     /// <summary>Closes outages for every target that was being probed and no longer is.</summary>
@@ -1286,11 +1359,12 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void RemoveTarget(TargetRow row)
     {
-        CloseOutagesFor(row.Name);
-
         Rows.Remove(row);
         VisibleRows.Remove(row);
         _scheduler.RemoveTarget(row.Target);
+
+        // After the target is retired, so a probe still in flight cannot open an outage behind this.
+        CloseOutagesFor(row.Name);
         SaveConfig();
     }
 
@@ -1338,12 +1412,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _log?.Dispose();
         _log = settings.LogEnabled ? new TransitionLog(ResolveLogPath()) : null;
 
-        // Switching the outage log back on reattaches to the existing file rather than reloading
-        // it: the journal in memory is the authority for this session, and re-reading would
-        // duplicate everything already in it.
-        _outages = settings.OutageLogEnabled
-            ? _outages ?? new OutageStore(ConfigStore.OutagePathFor(ConfigPath))
-            : null;
+        _outages = settings.OutageLogEnabled ? _outages ?? RejoinOutageLog() : null;
 
         SaveConfig();
     }
@@ -1370,6 +1439,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public void SaveConfig()
     {
         if (ConfigPath.Length == 0) return;
+
+        if (_loadFailed)
+        {
+            ShowBanner($"Not saved: {ConfigName} could not be read earlier, and saving now would replace it. "
+                + "Open it again from the ⋯ menu.");
+            return;
+        }
 
         try
         {
@@ -1418,7 +1494,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void SaveCounters()
     {
-        if (ConfigPath.Length == 0) return;
+        if (ConfigPath.Length == 0 || _loadFailed) return;
 
         try
         {

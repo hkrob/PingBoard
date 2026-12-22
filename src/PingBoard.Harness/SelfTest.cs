@@ -85,6 +85,7 @@ internal static class SelfTest
             EveryStatusIsRankedAndColoured();
             RenameKeepsOutageHistory();
             OutageLogRejoinsItsFile();
+            UnusableAlertChannelsAreExplained();
         }
         finally
         {
@@ -3659,6 +3660,27 @@ internal static class SelfTest
         target.RestoreOpenOutage(TransitionKind.Hard, start, DateTimeOffset.Now);
         Check("rejoin: and says so when it does", target.HasAnnounced(TransitionKind.Hard));
         target.Dispose();
+    }
+
+    /// <summary>A channel that is switched on but cannot send is refused, with the reason.</summary>
+    private static void UnusableAlertChannelsAreExplained()
+    {
+        static string? Why(bool web, string url, bool mail, string host = "smtp.example.com",
+            string from = "a@example.com", string to = "b@example.com") =>
+            AlertSettings.WhyUnusable(web, url, mail, host, from, to);
+
+        Check("sinks: nothing switched on needs nothing", Why(false, "", false, "", "", "") is null);
+        Check("sinks: a usable pair passes", Why(true, "https://hooks.example.com/x", true) is null);
+        Check("sinks: several recipients pass", Why(false, "", true, to: "a@example.com, b@example.com") is null);
+        Check("sinks: a webhook without a scheme is refused", Why(true, "hooks.example.com/x", false) is not null);
+        Check("sinks: email without a server is refused", Why(false, "", true, host: " ") is not null);
+        Check("sinks: email without a recipient is refused", Why(false, "", true, to: "") is not null);
+
+        var journal = new TransitionJournal();
+        journal.Add(new("x", false, DateTimeOffset.Now, TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new("x", false, DateTimeOffset.Now, TimeSpan.Zero, TargetStatus.Degraded, 0, TransitionKind.Degraded));
+        Check("close: one kind can be closed on its own",
+            journal.CloseOpen("x", DateTimeOffset.Now, TransitionKind.Degraded).Count == 1 && journal.OpenOutages().Count == 1);
     }
 
     private static void Check(string name, bool ok)

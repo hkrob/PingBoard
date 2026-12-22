@@ -76,6 +76,28 @@ public sealed class AlertSettings
         if (SmtpHost.Length == 0 || EmailFrom.Length == 0 || EmailTo.Length == 0) EmailEnabled = false;
     }
 
+    /// <summary>
+    /// Why an alert channel that has been switched on could not send, in words for the settings
+    /// dialog, or null when what is switched on is usable.
+    /// </summary>
+    public static string? WhyUnusable(
+        bool webhook, string url, bool email, string smtpHost, string from, string to)
+    {
+        if (webhook && !IsHttpUrl(url.Trim()))
+            return "The webhook is switched on but needs a full address starting with http:// or https://.";
+
+        if (!email) return null;
+        if (string.IsNullOrWhiteSpace(smtpHost)) return "Email is switched on but has no SMTP server.";
+        if (!System.Net.Mail.MailAddress.TryCreate(from.Trim(), out _))
+            return "Email is switched on but the From address is not a valid email address.";
+
+        // Several recipients are allowed, separated by commas, as MailMessage reads them.
+        var recipients = to.Split(',', StringSplitOptions.TrimEntries);
+        return recipients.All(r => System.Net.Mail.MailAddress.TryCreate(r, out _))
+            ? null
+            : "Email is switched on but the To address is not a valid email address.";
+    }
+
     public static bool IsHttpUrl(string value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)
         && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);

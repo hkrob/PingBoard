@@ -40,8 +40,20 @@ public sealed partial class SettingsDialog : ContentDialog
 
         LoadAlerts(alerts);
 
-        PrimaryButtonClick += (_, _) =>
+        PrimaryButtonClick += (_, args) =>
         {
+            // Validate switches off a sink with nowhere to send. Doing that to a box the user has
+            // just ticked, and closing as if all were well, leaves them believing they are covered.
+            if (AlertSettings.WhyUnusable(WebhookCheck.IsChecked == true, WebhookUrlBox.Text,
+                    EmailCheck.IsChecked == true, SmtpHostBox.Text, EmailFromBox.Text, EmailToBox.Text) is { } why)
+            {
+                args.Cancel = true;
+                AlertsExpander.IsExpanded = true;
+                ErrorBar.Message = why;
+                ErrorBar.IsOpen = true;
+                return;
+            }
+
             Result = Build(current);
             AlertResult = BuildAlerts(alerts);
         };
