@@ -79,6 +79,12 @@ internal static class SelfTest
             CompactionAtLoadKeepsOpenOutages(scratch);
             OutageStartMatchesItsLength();
             TraceFileRotates(scratch);
+            LateResultsAreDiscarded();
+            EditsApplyAtOnce();
+            HealthyNamesAreLookedUpAgain();
+            EveryStatusIsRankedAndColoured();
+            RenameKeepsOutageHistory();
+            OutageLogRejoinsItsFile();
         }
         finally
         {
@@ -3499,6 +3505,160 @@ internal static class SelfTest
         Check("traces: a full file is set aside", File.Exists(log.TracePath + ".1")
             && new FileInfo(log.TracePath).Length < 10_000);
         log.Dispose();
+    }
+
+    /// <summary>
+    /// A probe takes up to its timeout to finish, and what it asked about can change meanwhile. Its
+    /// answer then belongs to nothing: it must not raise "down" for a host just paused or removed,
+    /// nor put the old address back on one that was just edited.
+    /// </summary>
+    private static void LateResultsAreDiscarded()
+    {
+        var old = System.Net.IPAddress.Parse("192.0.2.1");
+        var now = DateTimeOffset.Now;
+        var config = new TargetConfig { Name = "t", Address = "old.example.com" };
+
+        var edited = new PingTarget(config, new Settings());
+        edited.SetResolved(old);
+        var asked = edited.Epoch;
+        var moved = config.Clone();
+        moved.Address = "new.example.com";
+        edited.UpdateConfig(moved);
+        edited.Record(ProbeResult.Ok(3, old, 1000, now), 3, true, default, out _, asked);
+        Check("late: a reply from the old address does not bring it back", edited.ResolvedAddress is null);
+        edited.SetResolved(old, asked);
+        Check("late: nor does a lookup of the old name", edited.ResolvedAddress is null);
+        edited.SetReverseName("old-host", asked);
+        Check("late: nor a reverse lookup", !edited.HasReverseName);
+        Check("late: and the reply is not counted", edited.Counters.Total == 0);
+        edited.Record(ProbeResult.Ok(3, old, 1000, now), 3, true, default, out _, edited.Epoch);
+        Check("late: a current reply is", edited.Counters.OkCount == 1);
+
+        var renamed = edited.Epoch;
+        var other = moved.Clone();
+        other.Name = "t2";
+        edited.UpdateConfig(other);
+        Check("late: a rename alone does not discard a probe", edited.Epoch == renamed);
+
+        PingTarget Failing() => new(new TargetConfig { Name = "f", Address = "192.0.2.1" }, new Settings());
+        bool Silent(PingTarget t, int epoch) =>
+            t.Record(ProbeResult.Fail(TargetStatus.Timeout, 1000, now), 1, true, default, out _, epoch) is null
+            && t.Counters.Total == 0;
+
+        var paused = Failing(); var e1 = paused.Epoch;
+        var off = paused.Config.Clone(); off.Enabled = false; paused.UpdateConfig(off);
+        Check("late: a target paused mid-probe raises nothing", Silent(paused, e1));
+
+        var tabOff = Failing(); var e2 = tabOff.Epoch;
+        tabOff.TabEnabled = false;
+        Check("late: nor one whose tab was switched off", Silent(tabOff, e2));
+
+        var asleep = Failing(); var e3 = asleep.Epoch;
+        asleep.ForceStatus(TargetStatus.Suspended); asleep.ForceStatus(TargetStatus.Unknown);
+        Check("late: nor a probe sent before a sleep and answered after it", Silent(asleep, e3));
+
+        var removed = Failing(); var e4 = removed.Epoch;
+        removed.Dispose();
+        Check("late: nor one that was removed", Silent(removed, e4));
+    }
+
+    /// <summary>An edited interval or address applies now, not when the old interval runs out.</summary>
+    private static void EditsApplyAtOnce()
+    {
+        var config = new TargetConfig { Name = "slow", Address = "192.0.2.1", IntervalMs = 3_600_000 };
+        var target = new PingTarget(config, new Settings()) { NextDueTick = long.MaxValue };
+
+        var renamed = config.Clone(); renamed.Name = "slower";
+        target.UpdateConfig(renamed);
+        Check("edit: a rename leaves the schedule alone", target.NextDueTick == long.MaxValue);
+
+        var faster = renamed.Clone(); faster.IntervalMs = 5000;
+        target.UpdateConfig(faster);
+        Check("edit: a shorter interval takes effect at once", target.NextDueTick <= Environment.TickCount64);
+        target.Dispose();
+    }
+
+    /// <summary>
+    /// <c>DnsCacheSeconds</c> is how long a name is trusted. A host that kept answering was never
+    /// looked up again, so one that had moved went on being probed at its old address.
+    /// </summary>
+    private static void HealthyNamesAreLookedUpAgain()
+    {
+        var target = new PingTarget(new TargetConfig { Name = "n", Address = "host.example.com" }, new Settings());
+        Check("dns age: a new target needs a lookup", target.NeedsReresolve(3, 60_000));
+        target.SetResolved(System.Net.IPAddress.Loopback);
+        Check("dns age: a fresh address is trusted", !target.NeedsReresolve(3, 60_000));
+        Thread.Sleep(40);
+        Check("dns age: an old one is not", target.NeedsReresolve(3, 10));
+
+        var literal = new PingTarget(new TargetConfig { Name = "l", Address = "192.0.2.1" }, new Settings());
+        literal.SetResolved(System.Net.IPAddress.Parse("192.0.2.1"));
+        Thread.Sleep(40);
+        Check("dns age: a literal address never ages", !literal.NeedsReresolve(3, 10));
+        target.Dispose(); literal.Dispose();
+    }
+
+    /// <summary>
+    /// Every status needs a place in the status sort and a colour. HTTP errors had neither: a
+    /// server answering 500 to everything was drawn in the grey of a paused host and sorted with
+    /// the healthy ones, and degraded sorted level with OK.
+    /// </summary>
+    private static void EveryStatusIsRankedAndColoured()
+    {
+        var all = Enum.GetValues<TargetStatus>();
+        var worstUp = all.Where(s => s.IsFailure()).Max(s => s.SortRank());
+
+        Check("status sort: every failure comes before anything that is up or idle",
+            all.Where(s => !s.IsFailure()).All(s => s.SortRank() > worstUp));
+        Check("status sort: degraded comes next, and OK comes last",
+            all.Where(s => !s.IsFailure() && s != TargetStatus.Degraded)
+               .All(s => s.SortRank() > TargetStatus.Degraded.SortRank())
+            && all.All(s => s == TargetStatus.Ok || s.SortRank() < TargetStatus.Ok.SortRank()));
+        Check("status colour: no failure is drawn as idle",
+            all.Where(s => s.IsFailure() || s.IsOk()).All(s => s.BrushKey() != TargetStatus.Paused.BrushKey()));
+    }
+
+    /// <summary>A renamed host keeps its outage history, running outage included.</summary>
+    private static void RenameKeepsOutageHistory()
+    {
+        var start = DateTimeOffset.Now.AddHours(-2);
+        var journal = new TransitionJournal();
+        journal.Add(new("old", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new("old", true, start.AddMinutes(5), TimeSpan.FromMinutes(5), TargetStatus.Ok, 3));
+        journal.Add(new("OLD", false, start.AddHours(1), TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new("other", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Rename("old", "new");
+
+        var outages = journal.Outages(DateTimeOffset.Now);
+        Check("rename: both outages follow the host", outages.Count(o => o.TargetName == "new") == 2
+            && !outages.Any(o => o.TargetName.Equals("old", StringComparison.OrdinalIgnoreCase)));
+        Check("rename: the running one is still running, once", outages.Count(o => o.TargetName == "new" && o.Ongoing) == 1);
+        Check("rename: other hosts are untouched", outages.Any(o => o.TargetName == "other" && o.Ongoing));
+
+        journal.Add(new("new", true, DateTimeOffset.Now, TimeSpan.FromHours(1), TargetStatus.Ok, 3));
+        Check("rename: and its recovery closes it", !journal.Outages(DateTimeOffset.Now).Any(o => o.TargetName == "new" && o.Ongoing));
+    }
+
+    /// <summary>Switching the outage log back on joins what the file held to what happened since.</summary>
+    private static void OutageLogRejoinsItsFile()
+    {
+        var start = DateTimeOffset.Now.AddHours(-3);
+        StateTransition down = new("gw", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3);
+        StateTransition up = new("gw", true, start.AddHours(1), TimeSpan.FromHours(1), TargetStatus.Ok, 3);
+        StateTransition older = new("gw", false, start.AddDays(-1), TimeSpan.Zero, TargetStatus.Timeout, 3);
+
+        var journal = new TransitionJournal();
+        journal.Restore(TransitionJournal.Merge([older, down], [down, up]));
+        Check("rejoin: nothing is repeated", journal.Snapshot().Count == 3);
+        Check("rejoin: a recovery missed by the file closes its outage", journal.OpenOutages().Count == 0);
+        Check("rejoin: a log off since launch does not empty the file",
+            TransitionJournal.Merge([older, down], []).Count == 2);
+
+        var target = new PingTarget(new TargetConfig { Name = "gw", Address = "192.0.2.1" }, new Settings());
+        Check("rejoin: a target knows whether it has an outage open", !target.HasAnnounced(TransitionKind.Hard));
+        target.RestoreOpenOutage(TransitionKind.Hard, start, DateTimeOffset.Now);
+        Check("rejoin: and says so when it does", target.HasAnnounced(TransitionKind.Hard));
+        target.Dispose();
     }
 
     private static void Check(string name, bool ok)

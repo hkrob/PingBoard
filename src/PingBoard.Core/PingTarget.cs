@@ -234,7 +234,30 @@ public sealed class PingTarget : IDisposable
     /// statements — "I paused this host" versus "I switched off this whole group" — and merging
     /// them would mean re-enabling a tab silently un-pausing hosts the user had paused by hand.
     /// </summary>
-    public bool TabEnabled { get; set; } = true;
+    public bool TabEnabled
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            Interlocked.Increment(ref _epoch);
+        }
+    } = true;
+
+    private int _epoch;
+
+    /// <summary>
+    /// Changes whenever a probe already under way stops being about this target as it now is: the
+    /// endpoint was edited, it was paused or removed, or the machine slept. A probe carries the
+    /// value it started with, and a result that arrives under a different one is discarded.
+    /// <para>
+    /// Without it an answer from the old address put that address back after an edit, and it went
+    /// on being probed for as long as it replied; and a timeout landing just after a host was
+    /// removed announced it as down, with nothing left to ever announce the recovery.
+    /// </para>
+    /// </summary>
+    public int Epoch => Volatile.Read(ref _epoch);
 
     /// <summary>
     /// True when this target's tab is muted. Probing and recording continue exactly as normal;
@@ -276,25 +299,50 @@ public sealed class PingTarget : IDisposable
     /// True when the name should be re-resolved before the next probe: we have no address yet, or
     /// the target has failed enough times that a stale address is a plausible cause.
     /// </summary>
-    public bool NeedsReresolve(int failuresBeforeReresolve)
+    /// <param name="maxAgeMs">
+    /// How long a resolved name is trusted (<c>DnsCacheSeconds</c>). A host that answers is looked
+    /// up again after this too: one that has moved can go on answering at its old address.
+    /// </param>
+    public bool NeedsReresolve(int failuresBeforeReresolve, long maxAgeMs = long.MaxValue)
     {
         lock (_gate)
-            return _resolved is null || _consecutiveFailures >= failuresBeforeReresolve;
+        {
+            if (_resolved is null || _consecutiveFailures >= failuresBeforeReresolve) return true;
+            return Environment.TickCount64 - _resolvedAtTick >= maxAgeMs && !IPAddress.TryParse(Config.Address, out _);
+        }
     }
+
+    /// <summary>True when the last probes failed often enough that the address itself is in doubt.</summary>
+    public bool IsFailing(int failures)
+    {
+        lock (_gate) return _consecutiveFailures >= failures;
+    }
+
+    private long _resolvedAtTick;
 
     public IPAddress? ResolvedAddress
     {
         get { lock (_gate) return _resolved; }
     }
 
-    public void SetResolved(IPAddress? address)
+    /// <param name="epoch">The <see cref="Epoch"/> the lookup began under; stale ones are ignored.</param>
+    public void SetResolved(IPAddress? address, int? epoch = null)
     {
-        lock (_gate) _resolved = address;
+        lock (_gate)
+        {
+            if (epoch is { } e && e != Epoch) return;
+            _resolved = address;
+            _resolvedAtTick = Environment.TickCount64;
+        }
     }
 
-    public void SetReverseName(string? name)
+    public void SetReverseName(string? name, int? epoch = null)
     {
-        lock (_gate) _reverseName = name;
+        lock (_gate)
+        {
+            if (epoch is { } e && e != Epoch) return;
+            _reverseName = name;
+        }
     }
 
     public bool HasReverseName
@@ -360,6 +408,17 @@ public sealed class PingTarget : IDisposable
                     break;
             }
         }
+    }
+
+    /// <summary>True while an outage or degraded period of this kind has been announced and not closed.</summary>
+    public bool HasAnnounced(TransitionKind kind)
+    {
+        lock (_gate) return kind switch
+        {
+            TransitionKind.Hard => _downFired,
+            TransitionKind.Degraded => _degradedFired,
+            _ => false,
+        };
     }
 
     public ProbeOptions OptionsFrom(Settings s) => new(
@@ -511,12 +570,16 @@ public sealed class PingTarget : IDisposable
         int failuresBeforeDown,
         bool raiseTransitions,
         DegradeThresholds thresholds,
-        out StateTransition? soft)
+        out StateTransition? soft,
+        int? epoch = null)
     {
         soft = null;
 
         lock (_gate)
         {
+            // Checked under the lock, so an edit cannot slip between the check and the recording.
+            if (epoch is { } asked && asked != Epoch) return null;
+
             Availability.Record(result.Status, result.When, result.HasRtt ? result.RttMs : -1);
             _history.Add(result);
             if (_samplesThisRun < int.MaxValue) _samplesThisRun++;
@@ -695,6 +758,7 @@ public sealed class PingTarget : IDisposable
         lock (_gate)
         {
             _status = status;
+            if (status.IsInactive()) Interlocked.Increment(ref _epoch);
 
             if (status == TargetStatus.Paused)
             {
@@ -749,6 +813,18 @@ public sealed class PingTarget : IDisposable
             var kindChanged = config.Probe != Config.Probe;
             var addressChanged = !string.Equals(config.Address, Config.Address, StringComparison.OrdinalIgnoreCase);
             var portChanged = config.Port != Config.Port;
+            var requestChanged = config.Path != Config.Path || config.ExpectStatus != Config.ExpectStatus;
+            var enabledChanged = config.Enabled != Config.Enabled;
+            var intervalChanged = config.IntervalMs != Config.IntervalMs;
+
+            if (kindChanged || addressChanged || portChanged || requestChanged || enabledChanged)
+                Interlocked.Increment(ref _epoch);
+
+            // Probe the edited target now. Its next turn was set by the old interval, which can be
+            // an hour away.
+            if (kindChanged || addressChanged || portChanged || requestChanged || enabledChanged || intervalChanged)
+                NextDueTick = 0;
+
             Config = config;
             _maintenance = MaintenanceSchedule.Parse(config.Maintenance);
 
@@ -873,7 +949,11 @@ public sealed class PingTarget : IDisposable
         }
     }
 
-    public void Dispose() => _probe.Dispose();
+    public void Dispose()
+    {
+        lock (_gate) Interlocked.Increment(ref _epoch);
+        _probe.Dispose();
+    }
 }
 
 /// <param name="Up">True when the target recovered, false when it was declared down.</param>
