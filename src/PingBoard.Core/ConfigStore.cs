@@ -191,6 +191,7 @@ public static class ConfigStore
                 Maintenance = section.GetString(nameof(TargetConfig.Maintenance), "").Trim(),
                 ExpectStatus = ClampOrNull(section.GetIntOrNull(nameof(TargetConfig.ExpectStatus)), 100, 599),
                 Enabled = section.GetBool(nameof(TargetConfig.Enabled), true),
+                Behind = section.GetString(nameof(TargetConfig.Behind), "").Trim(),
                 Tab = section.GetString(nameof(TargetConfig.Tab), "").Trim(),
                 Site = section.GetString(nameof(TargetConfig.Site), "").Trim(),
                 Tags = ParseTags(section.GetString(nameof(TargetConfig.Tags), "")),
@@ -497,6 +498,7 @@ public static class ConfigStore
             // Written only when the target actually names a tab, so a board that never used them
             // round-trips byte for byte.
             if (t.Tab is { Length: > 0 }) section.Set(nameof(TargetConfig.Tab), t.Tab);
+            if (t.Behind is { Length: > 0 }) section.Set(nameof(TargetConfig.Behind), t.Behind);
             if (t.Site is { Length: > 0 }) section.Set(nameof(TargetConfig.Site), t.Site);
             if (t.Tags.Count > 0) section.Set(nameof(TargetConfig.Tags), FormatTags(t.Tags));
             if (t.Maintenance is { Length: > 0 }) section.Set(nameof(TargetConfig.Maintenance), t.Maintenance);

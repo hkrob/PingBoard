@@ -64,6 +64,13 @@ separately. Nothing in that list is stubbed.
   unreachable the alerts were listed as waiting with the reason and next try, **Try again** delivered
   them once it was up, and one answered 404 was shown as failed. **Not checked:** retries through a
   real mail server, and the automatic retry when the network returns or the machine wakes.
+- **Hosts behind a router** (after 1.16). By self-test: who is blamed, failures held until the router
+  has been asked and then counted or dropped, chains, a paused link, loops, an outage announced
+  earlier staying open; and, through the running engine with real local sockets and a router checked
+  16 times less often than its hosts, one "down" and one "recovered" for the lot with nothing charged
+  to the hosts. In the real app on a Windows 11 VM (UI Automation): three hosts put behind a router
+  from the right-click menu, the router renamed, then stopped: one outage, three rows marked with its
+  name. **Not checked:** a real router failing, with hosts probed by ICMP behind it.
 - **The notification choices** (1.14): each transition maps to one event, a superseded degraded
   episode is never announced, the `NotifyEvents` INI form round-trips (including `None`) and
   ignores unknown names, a board saved before 1.14 loads with the choices its old switches made,

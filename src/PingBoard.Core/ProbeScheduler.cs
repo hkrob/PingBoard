@@ -153,6 +153,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
         lock (_targetsGate)
         {
             _targets.Add(target);
+            HostDependencies.Link(_targets);
             RestaggerLocked();
         }
     }
@@ -162,9 +163,17 @@ public sealed class ProbeScheduler : IAsyncDisposable
         lock (_targetsGate)
         {
             _targets.Remove(target);
+            target.Upstream = null;
+            HostDependencies.Link(_targets);
             RestaggerLocked();
         }
         target.Dispose();
+    }
+
+    /// <summary>Follows an edit to what sits behind what. Adding and removing do this themselves.</summary>
+    public void RelinkDependencies()
+    {
+        lock (_targetsGate) HostDependencies.Link(_targets);
     }
 
     public void SetTargets(IEnumerable<PingTarget> targets)
@@ -175,6 +184,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
             old = [.. _targets];
             _targets.Clear();
             _targets.AddRange(targets);
+            HostDependencies.Link(_targets);
             RestaggerLocked();
         }
         foreach (var t in old) t.Dispose();
@@ -394,13 +404,48 @@ public sealed class ProbeScheduler : IAsyncDisposable
         // A result that landed while we were going to sleep must not be counted.
         if (_suspended) return;
 
+        if (result.Status.IsFailure())
+        {
+            switch (target.JudgeFailure(result, settings))
+            {
+                case UpstreamVerdict.Blocked:
+                    target.RecordBlocked(result, certain: false, epoch);
+                    return;
+
+                case UpstreamVerdict.BlockedForCertain:
+                    target.RecordBlocked(result, certain: true, epoch);
+                    return;
+
+                // What it sits behind was last heard from before this began. Kept back until that
+                // one has been asked, which is now, and this one again once it has had time to answer.
+                case UpstreamVerdict.AskFirst when target.ActiveUpstream is { } upstream:
+                    target.Hold(result, epoch);
+                    if (!upstream.IsInFlight) upstream.NextDueTick = 0;
+                    target.NextDueTick = Math.Min(
+                        target.NextDueTick, Environment.TickCount64 + upstream.TimeoutMsFrom(settings) + 2 * TickMs);
+                    return;
+            }
+        }
+
+        // Its own failures after all. Not announced when it has answered since: a "down" and a
+        // "recovered" in the same instant, both already over, are not worth anyone's attention.
+        foreach (var held in target.TakeHeld(result.Status.Answered()))
+            Apply(target, epoch, held, settings, announce: !result.Status.IsOk());
+
+        Apply(target, epoch, result, settings, announce: true);
+    }
+
+    private void Apply(PingTarget target, int epoch, in ProbeResult result, Settings settings, bool announce)
+    {
         // A maintenance window or a muted tab suppresses the alert, never the probe: the board
         // still shows what happened and the history still records it, so you can see afterwards
         // whether the host came back when it was supposed to.
         //
         // Both leave the "already announced" flag clear, so a host still down when the window
         // closes — or when the tab is unmuted — raises the alert then rather than never.
-        var quiet = target.TabMuted || target.InMaintenance(result.When);
+        var quiet = !announce || target.TabMuted || target.InMaintenance(result.When);
+
+        var wasReachable = target.Status.Answered();
 
         var transition = target.Record(
             result,
@@ -409,6 +454,15 @@ public sealed class ProbeScheduler : IAsyncDisposable
             target.ThresholdsFrom(settings),
             out var soft,
             epoch);
+
+        // It answers again, so whatever was waiting behind it can be asked at once rather than when
+        // its own interval, which may be an hour, comes round.
+        if (!wasReachable && result.Status.Answered())
+        {
+            foreach (var other in Targets)
+                if (other.Status == TargetStatus.Blocked && ReferenceEquals(other.ActiveUpstream, target))
+                    other.NextDueTick = 0;
+        }
 
         if (transition is { } t)
         {

@@ -54,6 +54,7 @@ public static class MatrixTheme
         // a caveat, and giving it a colour as loud as a failure would misrepresent it.
         ("StatusDegradedBrush",    Color.FromArgb(0xFF, 0xCC, 0xFF, 0xCC)),
         ("StatusIdleBrush",        Color.FromArgb(0xFF, 0x2A, 0x7A, 0x38)),
+        ("StatusBlockedBrush",     Color.FromArgb(0xFF, 0x4F, 0xB8, 0x62)),
         ("SparkOkBrush",           Color.FromArgb(0xFF, 0x00, 0xC8, 0x33)),
         ("SparkBadBrush",          Color.FromArgb(0xFF, 0xB3, 0x1D, 0x14)),
         ("HeaderBackgroundBrush",  Color.FromArgb(0x1C, 0x00, 0xFF, 0x41)),

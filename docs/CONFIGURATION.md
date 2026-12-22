@@ -106,6 +106,7 @@ and renaming it resets that target's history.
 | `Enabled` | `true` | `false` pauses the target. Written only when false |
 | `Tab` | *(General)* | The one tab this target belongs to. Empty means the default group |
 | `Site` | *(none)* | The one physical site it belongs to. Empty means none |
+| `Behind` | *(none)* | Name of the target this one is reached through, such as its router. While that one is down this one is not reported down. A name not on the board, or one that makes a loop, is ignored. See the [README](../README.md#hosts-behind-a-router) |
 | `Tags` | *(none)* | Free-form labels, any number, comma-separated |
 | `Maintenance` | *(none)* | Quiet hours, e.g. `Sat 22:00-02:00, Sun 03:00-05:00`. Probing continues; new alerts are held back, but an outage announced before the window opened still sends its recovery. Syntax in the [README](../README.md#maintenance-windows) |
 

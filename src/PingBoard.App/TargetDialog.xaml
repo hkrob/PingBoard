@@ -11,7 +11,7 @@
     DefaultButton="Primary">
 
     <ScrollViewer>
-        <StackPanel Spacing="12" MinWidth="380">
+        <StackPanel Spacing="12" MinWidth="380" Padding="0,0,16,0">
 
             <TextBox x:Name="AddressBox"
                      Header="IP address or hostname"
@@ -87,6 +87,13 @@
             </StackPanel>
             <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
                        Text="A site is a place, not a purpose — a tab of &quot;Public DNS&quot; can span several sites, and a site can span several tabs. The abbreviation is shared by every target at the site: changing it here changes what every one of them shows." />
+
+            <ComboBox x:Name="BehindBox"
+                      Header="Behind (optional)"
+                      Width="240"
+                      HorizontalAlignment="Left" />
+            <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
+                       Text="The router or switch this is reached through. If it goes down, you get one alert, for the router. This target shows BEHIND, sends no alert, and the time is not counted as its outage. To set many at once, select them on the board and right-click." />
 
             <AutoSuggestBox x:Name="TagsBox"
                             Header="Tags (optional)"

@@ -20,6 +20,7 @@
             <SolidColorBrush x:Key="StatusRefusedBrush"     Color="#FFA26B" />
             <SolidColorBrush x:Key="StatusDegradedBrush"    Color="#7FD4FF" />
             <SolidColorBrush x:Key="StatusIdleBrush"        Color="#8A8F98" />
+            <SolidColorBrush x:Key="StatusBlockedBrush"     Color="#C2C7D0" />
             <SolidColorBrush x:Key="SparkOkBrush"           Color="#3FA46A" />
             <SolidColorBrush x:Key="SparkBadBrush"          Color="#C0483A" />
             <SolidColorBrush x:Key="HeaderBackgroundBrush"  Color="#18FFFFFF" />
@@ -34,6 +35,7 @@
             <SolidColorBrush x:Key="StatusRefusedBrush"     Color="#A34700" />
             <SolidColorBrush x:Key="StatusDegradedBrush"    Color="#0A5E86" />
             <SolidColorBrush x:Key="StatusIdleBrush"        Color="#5D6169" />
+            <SolidColorBrush x:Key="StatusBlockedBrush"     Color="#454952" />
             <SolidColorBrush x:Key="SparkOkBrush"           Color="#2E9C5E" />
             <SolidColorBrush x:Key="SparkBadBrush"          Color="#C0483A" />
             <SolidColorBrush x:Key="HeaderBackgroundBrush"  Color="#12000000" />
@@ -48,6 +50,7 @@
             <SolidColorBrush x:Key="StatusRefusedBrush"     Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="StatusDegradedBrush"    Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="StatusIdleBrush"        Color="{ThemeResource SystemColorGrayTextColor}" />
+            <SolidColorBrush x:Key="StatusBlockedBrush"     Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="SparkOkBrush"           Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="SparkBadBrush"          Color="{ThemeResource SystemColorHotlightColor}" />
             <SolidColorBrush x:Key="HeaderBackgroundBrush"  Color="Transparent" />

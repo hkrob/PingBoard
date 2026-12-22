@@ -61,6 +61,12 @@ public enum TargetStatus
     /// </para>
     /// </summary>
     Degraded,
+
+    /// <summary>
+    /// Not answering, and neither is the host it sits behind (<see cref="TargetConfig.Behind"/>).
+    /// Not a failure of this host: nothing is counted and nothing is announced.
+    /// </summary>
+    Blocked,
 }
 
 /// <summary>How a target is probed.</summary>
@@ -153,8 +159,19 @@ public static class TargetStatusExtensions
         or TargetStatus.Refused
         or TargetStatus.HttpError;
 
-    /// <summary>True when the target is not being probed, so counters must not move.</summary>
+    /// <summary>
+    /// True when the target sent something back, even a refusal or an error page. The network up to
+    /// it works, so nothing in front of it can be the reason.
+    /// </summary>
+    public static bool Answered(this TargetStatus s) =>
+        s.IsOk() || s is TargetStatus.Refused or TargetStatus.HttpError;
+
+    /// <summary>
+    /// True when nothing is known about the target itself, so counters must not move: it is not being
+    /// probed, or what stands in front of it is down.
+    /// </summary>
     public static bool IsInactive(this TargetStatus s) => s is TargetStatus.Paused
+        or TargetStatus.Blocked
         or TargetStatus.Suspended
         or TargetStatus.Unknown;
 
@@ -171,10 +188,11 @@ public static class TargetStatusExtensions
         TargetStatus.HttpError => 3,
         TargetStatus.Timeout => 4,
         TargetStatus.Degraded => 5,
-        TargetStatus.Unknown => 6,
-        TargetStatus.Suspended => 7,
-        TargetStatus.Paused => 8,
-        _ => 9,
+        TargetStatus.Blocked => 6,
+        TargetStatus.Unknown => 7,
+        TargetStatus.Suspended => 8,
+        TargetStatus.Paused => 9,
+        _ => 10,
     };
 
     /// <summary>
@@ -189,6 +207,7 @@ public static class TargetStatusExtensions
         TargetStatus.DnsFail => "StatusDnsBrush",
         TargetStatus.Refused or TargetStatus.HttpError => "StatusRefusedBrush",
         TargetStatus.Degraded => "StatusDegradedBrush",
+        TargetStatus.Blocked => "StatusBlockedBrush",
         _ => "StatusIdleBrush",
     };
 
@@ -204,6 +223,7 @@ public static class TargetStatusExtensions
         TargetStatus.Paused => "PAUSED",
         TargetStatus.Suspended => "SUSPENDED",
         TargetStatus.Degraded => "DEGRADED",
+        TargetStatus.Blocked => "BEHIND",
         _ => "—",
     };
 
@@ -212,7 +232,10 @@ public static class TargetStatusExtensions
     /// conveyed by colour alone.
     /// </summary>
     public static string Glyph(this TargetStatus s) =>
-        s == TargetStatus.Degraded ? DegradedGlyph : GlyphCore(s);
+        s == TargetStatus.Degraded ? DegradedGlyph : s == TargetStatus.Blocked ? BlockedGlyph : GlyphCore(s);
+
+    /// <summary>Up arrow (U+E74A): look further up. From its codepoint, as below.</summary>
+    private static readonly string BlockedGlyph = ((char)0xE74A).ToString();
 
     /// <summary>
     /// Stopwatch (U+E916), built from its codepoint rather than written as a literal.

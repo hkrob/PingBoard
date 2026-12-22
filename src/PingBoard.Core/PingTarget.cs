@@ -48,6 +48,12 @@ public sealed class TargetConfig
     public string Maintenance { get; set; } = "";
 
     /// <summary>
+    /// Name of the target this one is reached through, such as its router. Empty for none. While that
+    /// one is down this one reads <see cref="TargetStatus.Blocked"/> rather than down.
+    /// </summary>
+    public string Behind { get; set; } = "";
+
+    /// <summary>
     /// Status code an HTTP probe must see, or null to accept any 2xx/3xx. Worth setting when a
     /// URL legitimately redirects and you want to know if it ever stops.
     /// </summary>
@@ -410,6 +416,136 @@ public sealed class PingTarget : IDisposable
         }
     }
 
+    private PingTarget? _upstream;
+
+    /// <summary>The target this one sits behind. Set by <see cref="HostDependencies.Link"/>, never in a loop.</summary>
+    public PingTarget? Upstream
+    {
+        get => Volatile.Read(ref _upstream);
+        internal set => Volatile.Write(ref _upstream, value);
+    }
+
+    /// <summary>
+    /// The nearest target in front of this one that is being probed. A paused router says nothing,
+    /// but the one in front of it still might.
+    /// </summary>
+    public PingTarget? ActiveUpstream
+    {
+        get
+        {
+            var at = Upstream;
+            for (var i = 0; at is { IsActive: false } && i < 100; i++) at = at.Upstream;
+            return at is { IsActive: true } ? at : null;
+        }
+    }
+
+    private long _lastResultTick = long.MinValue;
+    private bool _blockedForCertain;
+
+    /// <summary>
+    /// Whether a failed probe is this target's own failure. Takes the two locks one after the other,
+    /// never together, so targets judging each other cannot deadlock.
+    /// </summary>
+    public UpstreamVerdict JudgeFailure(in ProbeResult failure, Settings settings)
+    {
+        if (failure.Status.Answered() || ActiveUpstream is not { } upstream) return UpstreamVerdict.OwnFailure;
+
+        long began;
+        lock (_gate) began = _downSinceTick ?? (_held.Count > 0 && _heldEpoch == Epoch ? _held[0].TickMs : failure.TickMs);
+
+        lock (upstream._gate)
+        {
+            if (upstream._status == TargetStatus.Blocked)
+                return upstream._blockedForCertain ? UpstreamVerdict.BlockedForCertain : UpstreamVerdict.Blocked;
+
+            // One that refuses its own check, or answers it with an error, still passes traffic on.
+            if (upstream._status.IsFailure() && !upstream._status.Answered())
+                return upstream._downFired || upstream._consecutiveFailures >= upstream.FailuresBeforeDownFrom(settings)
+                    ? UpstreamVerdict.BlockedForCertain
+                    : UpstreamVerdict.Blocked;
+
+            return upstream._lastResultTick < began ? UpstreamVerdict.AskFirst : UpstreamVerdict.OwnFailure;
+        }
+    }
+
+    /// <summary>
+    /// Failures whose cause is not known yet, because what this target sits behind has not answered
+    /// since they began. Counted if it does and dropped if it does not: a router's outage must not
+    /// show up in the figures of everything behind it. Bounded, and in practice one or two.
+    /// </summary>
+    private readonly List<ProbeResult> _held = [];
+    private const int MaxHeld = 32;
+    private int _heldEpoch;
+
+    /// <summary>Set once what stands in front has missed a reply too: the held failures are then likely its own.</summary>
+    private bool _heldSuspect;
+
+    /// <summary>Keeps a failure back until <see cref="TakeHeld"/> can say whose it was.</summary>
+    public void Hold(in ProbeResult failure, int epoch)
+    {
+        lock (_gate)
+        {
+            if (epoch != Epoch) return;
+            if (_heldEpoch != epoch) { _held.Clear(); _heldSuspect = false; }
+            _heldEpoch = epoch;
+            if (_held.Count < MaxHeld) _held.Add(failure);
+        }
+    }
+
+    /// <summary>
+    /// The failures to count now, oldest first, leaving none held.
+    /// </summary>
+    /// <param name="answered">
+    /// This target answered. What was held is then a lost reply of its own, unless what it sits
+    /// behind was losing them at the same time.
+    /// </param>
+    public ProbeResult[] TakeHeld(bool answered)
+    {
+        lock (_gate)
+        {
+            // Before the early return: a suspicion left over from a router's one lost reply would
+            // excuse this target's next one.
+            var suspect = _heldSuspect;
+            _heldSuspect = false;
+            if (_held.Count == 0) return [];
+
+            ProbeResult[] taken = _heldEpoch != Epoch || (answered && suspect) ? [] : [.. _held];
+            _held.Clear();
+            return taken;
+        }
+    }
+
+    /// <summary>
+    /// Records that this target could not be reached because of what it sits behind. No counter,
+    /// history or availability figure moves, as while the machine sleeps, and an outage already
+    /// announced stays open until the target answers.
+    /// </summary>
+    /// <param name="certain">
+    /// Whether what it sits behind is known to be down. Until it is, a streak of this target's own
+    /// failures is kept: one lost reply from a router must not keep excusing a host that is down.
+    /// </param>
+    public void RecordBlocked(in ProbeResult result, bool certain, int? epoch = null)
+    {
+        lock (_gate)
+        {
+            if (epoch is { } asked && asked != Epoch) return;
+
+            _status = TargetStatus.Blocked;
+            _icmpStatus = result.IcmpStatus;
+            _lastRttMs = ProbeResult.NoRtt;
+            _lastResultTick = result.TickMs;
+            _blockedForCertain = certain;
+
+            _heldSuspect = true;
+            if (!certain) return;
+
+            _held.Clear();
+            _heldSuspect = false;
+            _consecutiveFailures = 0;
+            if (!_downFired) _downSinceTick = null;
+        }
+    }
+
     /// <summary>True while an outage or degraded period of this kind has been announced and not closed.</summary>
     public bool HasAnnounced(TransitionKind kind)
     {
@@ -584,6 +720,7 @@ public sealed class PingTarget : IDisposable
             _history.Add(result);
             if (_samplesThisRun < int.MaxValue) _samplesThisRun++;
             _status = result.Status;
+            _lastResultTick = result.TickMs;
             _icmpStatus = result.IcmpStatus;
             _lastRttMs = result.RttMs;
             if (result.Address is not null) _resolved = result.Address;
@@ -792,6 +929,8 @@ public sealed class PingTarget : IDisposable
         lock (_gate)
         {
             _history.Clear();
+            _held.Clear();
+            _heldSuspect = false;
             Availability.Clear();
             Counters.OkCount = 0;
             Counters.NokCount = 0;
@@ -923,7 +1062,7 @@ public sealed class PingTarget : IDisposable
             // Not while suspended: an announced outage is kept open across a sleep (see
             // ForceStatus), but a "down for" figure ticking on while nothing is being probed would
             // be a claim about a period nobody observed.
-            var downFor = _downSinceTick is { } since && _status != TargetStatus.Suspended
+            var downFor = _downSinceTick is { } since && _status is not (TargetStatus.Suspended or TargetStatus.Blocked)
                 ? TimeSpan.FromMilliseconds(Environment.TickCount64 - since)
                 : (TimeSpan?)null;
 
