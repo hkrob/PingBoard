@@ -57,14 +57,14 @@ separately. Nothing in that list is stubbed.
   status re-orders itself with two graphs open, each keeping its range. **Not checked:** the
   held-alert timing against a real mail server or webhook service, and the off-screen check with a
   second monitor actually unplugged.
-- **Alert retry and history** (after 1.16). By self-test: retries until delivered, each channel on its
+- **Alert retry and history** (1.17). By self-test: retries until delivered, each channel on its
   own; refusals not repeated; a recovery replacing an unsent "down"; order per host; unsent alerts
   and history surviving a restart; giving up after a day; the bounds; and which answers of a real
   local web server are retried. In the real app on a Windows 11 VM (UI Automation): with the webhook
   unreachable the alerts were listed as waiting with the reason and next try, **Try again** delivered
   them once it was up, and one answered 404 was shown as failed. **Not checked:** retries through a
   real mail server, and the automatic retry when the network returns or the machine wakes.
-- **Hosts behind a router** (after 1.16). By self-test: who is blamed, failures held until the router
+- **Hosts behind a router** (1.17). By self-test: who is blamed, failures held until the router
   has been asked and then counted or dropped, chains, a paused link, loops, an outage announced
   earlier staying open; and, through the running engine with real local sockets and a router checked
   16 times less often than its hosts, one "down" and one "recovered" for the lot with nothing charged
