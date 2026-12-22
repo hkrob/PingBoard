@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 616 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 617 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -650,7 +650,8 @@ Reset statistics asks first, because it also clears thirty days of availability 
 ### Sorting and filtering by status
 
 Sorted by **Status**, the board puts failures first, then degraded hosts, then those not being
-watched, then healthy ones, and keeps itself in that order as hosts fail and recover. The
+watched, then healthy ones, and keeps itself in that order as hosts fail and recover (it waits
+while the mouse is moving over the board). The
 **Problems** filter shows failing and degraded hosts.
 
 ### The latency graph

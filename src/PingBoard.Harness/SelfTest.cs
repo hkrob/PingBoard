@@ -3350,12 +3350,19 @@ internal static class SelfTest
         // The same, but it comes back: the second pair is the noise the window exists to remove.
         Send("blip", false); Send("blip", true); Send("blip", false); Send("blip", true);
 
+        // Renamed while its second "down" is held, then back: still a blip.
+        Send("old-name", false); Send("old-name", true); Send("old-name", false);
+        dispatcher.Rename("old-name", "new-name");
+        Send("new-name", true);
+
         // Slow, then gone. Two different things to know, not one repeated.
         Send("slow-then-gone", false, TransitionKind.Degraded); Send("slow-then-gone", false);
 
         Thread.Sleep(800);
         Check("cooldown: a second outage inside the window is held back at first",
             Events("stays-down") == "down,recovered");
+        Check("cooldown: a held alert follows a rename, so the recovery still cancels it",
+            Events("old-name") == "down,recovered" && Events("new-name").Length == 0);
         Check("cooldown: a degraded alert does not swallow the outage that follows it",
             Events("slow-then-gone") == "degraded,down");
 
@@ -3447,12 +3454,14 @@ internal static class SelfTest
 
         // Now with a backup, one edit older than the file.
         ConfigStore.Save(path, new Settings(), [new TargetConfig { Name = "second", Address = "192.0.2.2" }]);
-        using (var hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        threw = false;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            Check("locked: the backup stands in while the file is locked",
-                ConfigStore.Load(path).Targets is [{ Name: "first" }]);
+            try { _ = ConfigStore.Load(path); }
+            catch (IOException) { threw = true; }
         }
-        Check("locked: and does not replace the newer file", ConfigStore.Load(path).Targets is [{ Name: "second" }]);
+        Check("locked: an older backup does not stand in for a file that is only busy", threw);
+        Check("locked: nor replace it", ConfigStore.Load(path).Targets is [{ Name: "second" }]);
 
         // A lock that lifts straight away (a sync tool, a virus scanner) is waited out.
         var brief = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);

@@ -30,6 +30,11 @@ public sealed partial class BoardView : UserControl
         UpdateSortIndicator();
         SyncSelectionButtons();
 
+        // A tooltip is a popup too, and stays up for as long as the mouse rests on something.
+        Vm.IsPopupOpen = () => XamlRoot is { } root
+            && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
+                .Any(p => p.Child is not (null or ToolTip));
+
         List<TargetRow> selected = [];
         Vm.RowsRearranging += () => selected = SelectedRows;
         Vm.RowsRearranged += () =>
@@ -106,6 +111,8 @@ public sealed partial class BoardView : UserControl
     /// <summary>Edit, Remove and Pause act on the selection, so without one they look unavailable.</summary>
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => SyncSelectionButtons();
 
+    private void OnBoardPointerMoved(object sender, PointerRoutedEventArgs e) => Vm.HoldStatusOrder();
+
     private void SyncSelectionButtons()
     {
         var any = BoardList.SelectedItems.Count > 0;
@@ -120,6 +127,8 @@ public sealed partial class BoardView : UserControl
 
     private async void OnAddTarget(object sender, RoutedEventArgs e)
     {
+        if (!Vm.BoardLoaded) return;      // the Insert key does not go through the button
+
         try
         {
             var dialog = new TargetDialog(Vm, null) { XamlRoot = XamlRoot };

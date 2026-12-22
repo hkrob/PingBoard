@@ -45,7 +45,8 @@ Per-machine UI preferences are *not* part of the board. They live in
 - **Out-of-range numbers are clamped, not rejected**, so a hand-edited typo cannot stop the app
   starting. The clamp is in the "Range" column.
 - Saves are atomic (temp file, flush, rename) and keep the previous version as `.bak`; loading
-  recovers from the `.bak` if the main file is missing or unreadable.
+  recovers from the `.bak` if the main file is missing or damaged. A file that is only locked by
+  another program is an error with a **Try again** button, because the `.bak` is older than it.
 - A `[Target:...]` with no `Address`, or a duplicate name, is skipped on load rather than
   half-loaded.
 

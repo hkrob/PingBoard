@@ -101,6 +101,21 @@ public sealed class AlertDispatcher : IAsyncDisposable
                 if (_held.Remove(KeyOf(target, kind))) _dropped++;
     }
 
+    /// <summary>Carries a held alert, and the window it waits for, to a renamed target.</summary>
+    public void Rename(string from, string to)
+    {
+        lock (_gate)
+        {
+            foreach (var kind in Enum.GetValues<TransitionKind>())
+            {
+                var (old, renamed) = (KeyOf(from, kind), KeyOf(to, kind));
+                if (_lastSentTick.Remove(old, out var last)) _lastSentTick[renamed] = last;
+                if (_held.Remove(old, out var held))
+                    _held[renamed] = (held.Transition with { TargetName = to }, held.Address);
+            }
+        }
+    }
+
     private static string KeyOf(string target, TransitionKind kind) => $"{(int)kind}:{target}";
 
     public AlertHealth Health()

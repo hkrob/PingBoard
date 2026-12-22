@@ -233,6 +233,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>A board that did not load is an error with a way out, not a notice to dismiss.</summary>
     [ObservableProperty] public partial InfoBarSeverity BannerSeverity { get; private set; } = InfoBarSeverity.Warning;
     [ObservableProperty] public partial bool BannerClosable { get; private set; } = true;
+
+    /// <summary>False when nothing the user adds or changes could be saved.</summary>
+    [ObservableProperty] public partial bool BoardLoaded { get; private set; } = true;
     [ObservableProperty] public partial Visibility RetryVisibility { get; private set; } = Visibility.Collapsed;
 
     private void SetLoadFailed(bool failed)
@@ -242,6 +245,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         _loadFailed = failed;
         BannerSeverity = failed ? InfoBarSeverity.Error : InfoBarSeverity.Warning;
         BannerClosable = !failed;
+        BoardLoaded = !failed;
         RetryVisibility = failed ? Visibility.Visible : Visibility.Collapsed;
         if (was && !failed) HideBanner();
     }
@@ -324,7 +328,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         // lets the "while you were away" banner span a restart: the journal it summarises used to
         // begin empty every launch, so an outage that happened while the app was closed left no
         // trace anywhere the user would ever see it.
-        _outages = _settings.OutageLogEnabled
+        // Not for a board that failed to load: with no targets, every outage still running would be
+        // written off as ended.
+        _outages = _settings.OutageLogEnabled && !_loadFailed
             ? new OutageStore(ConfigStore.OutagePathFor(ConfigPath))
             : null;
 
@@ -1144,7 +1150,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// <summary>
     /// Keeps a board sorted by status in order as hosts fail and recover. Sorted only when asked,
     /// it went stale: a host that had gone down stayed below healthy ones until the heading was
-    /// clicked again. Limited to once every few seconds so a flapping host does not make rows jump.
+    /// clicked again. Limited to once every few seconds so a flapping host does not make rows jump,
+    /// and held while the pointer is moving over the board, or a click lands on the wrong host.
     /// </summary>
     private void RefreshStatusOrder()
     {
@@ -1154,10 +1161,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             var step = Rows[i].Snapshot.Status.SortRank() - Rows[i - 1].Snapshot.Status.SortRank();
             if (SortDescending ? step <= 0 : step >= 0) continue;
-            ApplySort();
+            if (IsPopupOpen?.Invoke() != true) ApplySort();
             return;
         }
     }
+
+    /// <summary>
+    /// Set by the view: true while a menu, a drop-down or a dialog is open. Moving a row closes any
+    /// drop-down in it, before the user has chosen.
+    /// </summary>
+    public Func<bool>? IsPopupOpen { get; set; }
+
+    /// <summary>Someone is aiming at a row: leave the order alone for the next few seconds.</summary>
+    public void HoldStatusOrder() => _sortedAtTick = Environment.TickCount64;
 
     private void ApplySort()
     {
@@ -1388,6 +1404,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void RenameOutages(string from, string to)
     {
+        _alerts?.Rename(from, to);
+
         lock (_recordGate)
         {
             Journal.Rename(from, to);

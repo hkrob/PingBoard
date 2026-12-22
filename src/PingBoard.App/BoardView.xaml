@@ -97,7 +97,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <Button Click="OnNewTab"
+            <Button Click="OnNewTab" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}"
                     Background="Transparent"
                     Padding="8,4"
                     ToolTipService.ToolTip="New tab"
@@ -129,7 +129,7 @@
              or a panel, neither of which yields an accessible name, and a ToolTip does not supply
              one either. Without these a screen reader announces nothing at all for these controls. -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4" Padding="10,2,10,8">
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnAddTarget" ToolTipService.ToolTip="Add target (Ins)"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnAddTarget" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}" ToolTipService.ToolTip="Add target (Ins)"
                     AutomationProperties.Name="Add target">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
@@ -215,7 +215,7 @@
                         <MenuFlyoutItem Text="Open config…" Click="OnOpenConfig">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="Save config as…" Click="OnSaveConfigAs">
+                        <MenuFlyoutItem Text="Save config as…" Click="OnSaveConfigAs" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE792;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
@@ -256,11 +256,11 @@
                                               Text="Start with Windows"
                                               Click="OnToggleAutostart" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Add well-known hosts…" Click="OnAddWellKnownHosts">
+                        <MenuFlyoutItem Text="Add well-known hosts…" Click="OnAddWellKnownHosts" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Settings…" Click="OnSettings">
+                        <MenuFlyoutItem Text="Settings…" Click="OnSettings" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                     </MenuFlyout>
@@ -372,6 +372,7 @@
                   PointerWheelChanged="OnBoardPointerWheel"
                   SelectionMode="Extended"
                   SelectionChanged="OnSelectionChanged"
+                  PointerMoved="OnBoardPointerMoved"
                   Padding="0,2,0,8"
                   ScrollViewer.HorizontalScrollMode="Auto"
                   ScrollViewer.HorizontalScrollBarVisibility="Auto"

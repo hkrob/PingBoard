@@ -52,7 +52,9 @@ separately. Nothing in that list is stubbed.
   saved history intact; a window saved off-screen opens on the main display; deleting a tab on a
   board without a General tab keeps every host reachable; a rename carries its outages; the outage
   log switched off and on closes what ended meanwhile; a webhook without an address is refused;
-  the selection survives a pause; a mixed selection pauses together. **Not checked:** the
+  the selection survives a pause; a mixed selection pauses together; a config locked at launch, with
+  or without a `.bak`, leaves every file as it was, and Try again loads it; and a board sorted by
+  status re-orders itself with two graphs open, each keeping its range. **Not checked:** the
   held-alert timing against a real mail server or webhook service, and the off-screen check with a
   second monitor actually unplugged.
 - **The notification choices** (1.14): each transition maps to one event, a superseded degraded

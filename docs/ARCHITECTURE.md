@@ -202,8 +202,9 @@ for weeks.
     and never throw.
 16. **A probe's result counts only for the target it was sent for.** It carries the target's `Epoch`,
     which an edit, pause, removal or sleep changes, and `Record`/`SetResolved` drop a stale one.
-17. **A board that failed to load is never saved.** `MainViewModel._loadFailed` blocks both saves, or
-    an unreadable config would be replaced by an empty one.
+17. **A board that failed to load is never saved.** `MainViewModel._loadFailed` blocks both saves and
+    leaves the outage file closed, or an unreadable config would be replaced by an empty one and
+    every running outage written off as ended.
 
 WinUI 3 specifics — a `Window` is not a `FrameworkElement`, `dotnet publish` drops the app's
 `.pri`, `x:Name` fields are private, theme must be applied to the *content root* for Mica to follow,

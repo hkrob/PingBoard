@@ -197,6 +197,10 @@ public sealed class IniFile
     /// through: an empty document would look like an empty board, and be saved over the real one.
     /// </para>
     /// </summary>
+    private static bool IsLocked(IOException ex) =>
+        (ex.HResult & 0xFFFF) is 32 or 33                       // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+        || (!OperatingSystem.IsWindows() && ex.GetType() == typeof(IOException));
+
     public static IniFile LoadResilient(string path)
     {
         var full = Path.GetFullPath(path);
@@ -215,12 +219,14 @@ public sealed class IniFile
             try { return Load(full); }
             catch (FileNotFoundException) { break; }
             catch (IOException) when (attempt < 5) { Thread.Sleep(100); }
-            catch (IOException) when (File.Exists(backup))
+            catch (IOException ex) when (!IsLocked(ex) && File.Exists(backup))
             {
-                // Stands in for this run, but is not copied over the file: that one is only locked,
-                // and it is the newer of the two.
+                // Damaged on disk rather than busy. Not copied over it, in case it can be recovered.
                 return Load(backup);
             }
+
+            // Still locked: thrown to the caller. The backup is one edit older than a file that is
+            // perfectly good, and a board loaded from it would be saved over the newer one.
         }
 
         if (File.Exists(backup))
