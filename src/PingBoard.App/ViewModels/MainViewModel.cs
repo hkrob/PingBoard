@@ -1643,7 +1643,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         // Just switched on: the first one goes at the next time chosen, not at once for one gone by.
         if (_summarySent is not { } last)
         {
-            _summarySent = now;
+            _summarySent = WeeklySummary.SwitchedOn(now);
             SaveCounters();
             return;
         }

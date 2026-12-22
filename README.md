@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 717 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 720 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -552,7 +552,8 @@ lists them; pick one and press **Restore** to go back to it. **Back up now** mak
 which is worth doing before a big change.
 
 The board as it is gets backed up before every restore, so a restore can be undone the same way. An
-outage still running in the backup is ended at the time the backup was made. Passwords stay encrypted
+outage still running in the backup is ended at the time the backup was made, and a host that is down
+while you restore is announced again if it stays down, but not if it comes back meanwhile. Passwords stay encrypted
 for your Windows account, as they are in the board. The alert history is not included, because it
 holds alerts still waiting to be sent, and neither is the events CSV.
 

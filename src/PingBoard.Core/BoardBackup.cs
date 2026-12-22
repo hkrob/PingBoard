@@ -55,19 +55,29 @@ public static class BoardBackup
 
         // Finished before it gets its name, so whatever has the name is whole.
         var temp = path + ".tmp";
-        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        try
         {
-            using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-                foreach (var (entry, data) in files)
-                {
-                    using var to = zip.CreateEntry(entry).Open();
-                    to.Write(data);
-                }
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+                    foreach (var (entry, data) in files)
+                    {
+                        using var to = zip.CreateEntry(entry).Open();
+                        to.Write(data);
+                    }
 
-            stream.Flush(flushToDisk: true);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // On a full disk every attempt would leave another.
+            try { File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* locked */ }
+            throw;
         }
 
-        File.Move(temp, path, overwrite: true);
         Prune(folder);
         return path;
     }

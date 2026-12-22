@@ -128,7 +128,7 @@ Verify the checkout before changing anything:
 
 ```bash
 dotnet build PingBoard.slnx -c Release                                   # expect 0 warnings
-dotnet run --project src/PingBoard.Harness -c Release -- --selftest      # expect 717 passed
+dotnet run --project src/PingBoard.Harness -c Release -- --selftest      # expect 720 passed
 ```
 
 Runtime files are kept out of git on purpose — `.gitignore` covers `*.state.ini`,

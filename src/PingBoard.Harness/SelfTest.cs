@@ -4095,6 +4095,12 @@ internal static class SelfTest
         Check("weekly: moving the time on the day does not repeat it",
             !WeeklySummary.IsDue(now.AddHours(-1), now.AddHours(3), DayOfWeek.Monday, 12));
 
+        Check("weekly: nor the next morning", !WeeklySummary.IsDue(now.AddHours(-1), now.AddHours(19), DayOfWeek.Monday, 12));
+        bool On(double switchedOnAgo) => WeeklySummary.IsDue(
+            WeeklySummary.SwitchedOn(now.AddHours(-switchedOnAgo)), now, DayOfWeek.Monday, 8);
+        Check("weekly: switched on just before its time, it goes at its time", On(1.5));
+        Check("weekly: switched on just after, it waits a week", !On(0.9));
+
         AvailabilityLog Log(int hours, int failEvery, int rtt)
         {
             var log = new AvailabilityLog();
@@ -4256,6 +4262,9 @@ internal static class SelfTest
             !File.Exists(oldest.Path) && File.ReadAllText(board).Contains("mine", StringComparison.Ordinal));
         Check("backup: newest first", list[0].Taken == day.AddDays(20).AddMinutes(8));
         Check("backup: a file somebody else put there is left alone", File.Exists(own) && list.All(b => b.Path != own));
+        Directory.CreateDirectory(Path.Combine(kept, "2027-01-01 000000.zip"));
+        try { Take(BackupKind.Daily, new DateTime(2027, 1, 1)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* its name is taken by a folder */ }
         Check("backup: nothing half written is left", Directory.GetFiles(kept, "*.tmp").Length == 0);
 
         File.Delete(board);

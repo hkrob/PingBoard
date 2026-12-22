@@ -18,11 +18,14 @@ public static class WeeklySummary
     /// <summary>One sent later than this describes the wrong week; the next is only days away.</summary>
     private static readonly TimeSpan CatchUp = TimeSpan.FromDays(3);
 
+    /// <summary>The least time between two, short enough to move the day by one.</summary>
+    private static readonly TimeSpan Apart = TimeSpan.FromHours(20);
+
     /// <summary>
     /// Whether a summary should go out now. The PC may have been off at the time chosen, so a missed
     /// one is still sent for three days.
     /// </summary>
-    /// <param name="last">When the last one went, or when the summary was switched on.</param>
+    /// <param name="last">When the last one went, or <see cref="SwitchedOn"/>.</param>
     public static bool IsDue(DateTimeOffset last, DateTimeOffset now, DayOfWeek day, int hour)
     {
         // Wall clock throughout: eight in the morning stays eight when the clocks change.
@@ -30,9 +33,13 @@ public static class WeeklySummary
         var slot = local.Date.AddDays(-(((int)local.DayOfWeek - (int)day + 7) % 7)).AddHours(hour);
         if (slot > local) slot = slot.AddDays(-7);
 
-        // The second test is for a time changed on the day itself, which would send it twice.
-        return local - slot <= CatchUp && last.DateTime < slot && now - last >= TimeSpan.FromHours(20);
+        // Measured to the slot and not to now: a time changed on the day itself makes a new slot a few
+        // hours after the last summary, and waiting would only put off the repeat.
+        return local - slot <= CatchUp && slot - last.DateTime >= Apart;
     }
+
+    /// <summary>What to count from when it has just been switched on, so that a time still ahead today counts.</summary>
+    public static DateTimeOffset SwitchedOn(DateTimeOffset now) => now - Apart;
 
     /// <param name="outagesPartial">The record of outages does not reach back a whole week.</param>
     public static AlertPayload Build(

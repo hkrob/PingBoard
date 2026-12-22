@@ -530,7 +530,16 @@ public sealed partial class BoardView : UserControl
         catch (Exception ex)
         {
             CrashLog.Write(ex);
-            Vm.ShowBanner($"Could not restore the backup — {ex.Message}");
+
+            // A dialog, not the banner: that one is taken when the board has not loaded, which is
+            // when somebody is most likely to be restoring.
+            await new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "The backup was not restored",
+                Content = new TextBlock { Text = $"{ex.Message}\n\nThe board was left as it was.", TextWrapping = TextWrapping.Wrap },
+                CloseButtonText = "Close",
+            }.ShowAsync();
         }
     }
 
