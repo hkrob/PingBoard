@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 700 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 702 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -554,7 +554,8 @@ the alerts, with the same retries and a line in the alert history.
 
 If the PC was off or asleep at that time, it is sent when PingBoard next runs, up to three days
 late. When part of the week was not watched, the message says how much was. Outages come from the
-outage log; with that switched off, or after a very eventful week, it says "at least".
+outage log; with that switched off, or after a very eventful week, it says "at least". Uptime counts
+every missed check and an outage only begins after several in a row, so the two need not add up.
 
 ---
 

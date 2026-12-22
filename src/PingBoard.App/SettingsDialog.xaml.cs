@@ -178,10 +178,12 @@ public sealed partial class SettingsDialog : ContentDialog
 
         try
         {
-            var error = await send(_vm, BuildAlerts(new AlertSettings())).ConfigureAwait(true);
+            var alerts = BuildAlerts(new AlertSettings());
+            var error = await send(_vm, alerts).ConfigureAwait(true);
 
             result.Text = error is null
-                ? "Sent."
+                ? alerts is { WebhookEnabled: true, EmailEnabled: true } ? "Sent by webhook and email."
+                    : alerts.EmailEnabled ? "Sent by email." : "Sent by webhook."
                 : "Failed — " + error;
 
             // Below the fold otherwise, and the button would seem to have done nothing.

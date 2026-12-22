@@ -4118,7 +4118,7 @@ internal static class SelfTest
         };
         var p = WeeklySummary.Build(hosts, outages, false, now);
 
-        Check("weekly: the headline", p.Summary() == $"{p.Host}: weekly summary, 95.00% up, 3 outages");
+        Check("weekly: the headline", p.Summary() == $"PingBoard weekly summary: 95.00% average uptime, 3 outages ({p.Host})");
         Check("weekly: a host never checked is not counted", p.Text.Contains("95.00% across 2 hosts", StringComparison.Ordinal));
         Check("weekly: only this week's part of an outage counts", p.Text.Contains("Outages: 3, 9h 0m in total", StringComparison.Ordinal)
             && p.Text.Contains("old: 1h 0m, since before this week to", StringComparison.Ordinal));
@@ -4126,11 +4126,14 @@ internal static class SelfTest
             p.Text.Contains("Longest outages\n- bad: 5h 0m, from Mon 04:00, still down\n- bad: 3h 0m, from Sun 03:00 to Sun 06:00\n", StringComparison.Ordinal));
         Check("weekly: hosts that never failed are not listed as low", p.Text.Contains("Lowest uptime\n- bad: 90.00%\n\n", StringComparison.Ordinal));
         Check("weekly: the slowest first", p.Text.Contains("Slowest hosts\n- bad: 200 ms on average, 95% within 200 ms\n- good: 5 ms", StringComparison.Ordinal));
+        Check("weekly: a host under a millisecond is not called slow",
+            !WeeklySummary.Build([("lan", Log(168, 0, 0))], [], false, now).Text.Contains("Slowest", StringComparison.Ordinal));
+        Check("weekly: it says which seven days", p.Text.StartsWith("The seven days to Mon 21 Dec 09:00\n", StringComparison.Ordinal));
         Check("weekly: a whole week needs no caveat", !p.Text.Contains("Based on", StringComparison.Ordinal));
 
         var part = WeeklySummary.Build([("good", Log(50, 0, 5))], [], false, now);
         Check("weekly: part of a week says so", part.Text.Contains("Based on 50 of 168 hours", StringComparison.Ordinal));
-        Check("weekly: nothing wrong reads as such", part.Status == "100% up, no outages" && !part.Text.Contains("Longest", StringComparison.Ordinal));
+        Check("weekly: nothing wrong reads as such", part.Status == "100% average uptime, no outages" && !part.Text.Contains("Longest", StringComparison.Ordinal));
         Check("weekly: an empty board does not claim to be up", WeeklySummary.Build([], [], false, now).Status == "nothing was checked");
         Check("weekly: a record that was cut short says at least",
             WeeklySummary.Build(hosts, outages, true, now).Status.EndsWith("at least 3 outages", StringComparison.Ordinal));

@@ -61,10 +61,10 @@ public static class WeeklySummary
         // checked every minute.
         var status = week.Count == 0
             ? "nothing was checked"
-            : $"{Percent(week.Average(h => 100 - h.Data.LossPercent))} up, {count}";
+            : $"{Percent(week.Average(h => 100 - h.Data.LossPercent))} average uptime, {count}";
 
         var text = new StringBuilder();
-        text.Append(Day(from)).Append(" to ").Append(Day(now)).Append('\n');
+        text.Append("The seven days to ").Append(Day(now)).Append('\n');
 
         if (week.Count > 0)
         {
@@ -85,9 +85,11 @@ public static class WeeklySummary
             + (o.Outage.Start < from ? "since before this week" : $"from {Time(o.Outage.Start)}")
             + (o.Outage.Ongoing ? ", still down" : $" to {Time(o.Outage.End!.Value)}")));
 
-        Section("Slowest hosts", week.Where(h => h.Data.HasLatency)
+        // Under a millisecond nothing is slow, and naming it would suggest a problem.
+        Section("Slowest hosts", week.Where(h => h.Data is { HasLatency: true, AvgMs: >= 1 })
             .OrderByDescending(h => h.Data.AvgMs)
-            .Select(h => $"{Short(h.Name)}: {Ms(h.Data.AvgMs)} on average, 95% within {Ms(h.Data.P95Ms)}"));
+            .Select(h => $"{Short(h.Name)}: {Ms(h.Data.AvgMs)} on average, 95% within {Ms(h.Data.P95Ms)}")
+            .Take(3));
 
         return new AlertPayload("All hosts", "", EventName, status, now,
             Math.Round(downtime.TotalSeconds), 0, Environment.MachineName) { Text = text.ToString().TrimEnd('\n') };
@@ -118,9 +120,9 @@ public static class WeeklySummary
     private static string Short(string name) => name.Length > 40 ? name[..39] + "…" : name;
 
     private static string Ms(double value) =>
-        value < 1 ? "under 1 ms" : value.ToString("0", CultureInfo.InvariantCulture) + " ms";
+        value.ToString("0", CultureInfo.InvariantCulture) + " ms";
 
     private static string Percent(double value) => AvailabilityLog.Format(value) + "%";
-    private static string Day(DateTimeOffset t) => t.ToString("ddd d MMM", CultureInfo.InvariantCulture);
+    private static string Day(DateTimeOffset t) => t.ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture);
     private static string Time(DateTimeOffset t) => t.ToString("ddd HH:mm", CultureInfo.InvariantCulture);
 }

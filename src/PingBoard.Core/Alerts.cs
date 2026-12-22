@@ -183,7 +183,7 @@ public readonly record struct AlertPayload(
 
     /// <summary>One-line summary, used as the mail subject and as the webhook's <c>text</c> field.</summary>
     public string Summary() => Event == WeeklySummary.EventName
-        ? $"{Host}: weekly summary, {Status}"
+        ? $"PingBoard weekly summary: {Status} ({Host})"
         : Late
         ? $"{Headline()} (sent late: this was at {When.ToString("HH:mm 'on' d MMM", CultureInfo.InvariantCulture)})"
         : Headline();
