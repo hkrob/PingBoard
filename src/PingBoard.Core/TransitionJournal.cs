@@ -228,7 +228,16 @@ public sealed class TransitionJournal
 
             if (open.Remove(key, out var started))
             {
-                closed.Add(started with { End = e.When, Duration = e.DownFor });
+                // DownFor runs from the first failure; the transition was raised at the threshold,
+                // or when a maintenance window or a mute ended, which can be hours later. The start
+                // moves back to match, or the log would list "04:00 – 05:00 · 3h 0m".
+                var began = e.When - e.DownFor;
+                closed.Add(started with
+                {
+                    Start = began < started.Start ? began : started.Start,
+                    End = e.When,
+                    Duration = e.DownFor,
+                });
                 continue;
             }
 
@@ -274,7 +283,7 @@ public sealed class TransitionJournal
 
     /// <summary>
     /// Ends every outage still open for <paramref name="target"/>, because the board has stopped
-    /// watching it — removed, paused, renamed, or its tab switched off.
+    /// watching it — removed, paused, or its tab switched off.
     /// <para>
     /// Without this such an outage can never close: no probe will ever record the recovery, so the
     /// outage log showed it as "ongoing" for as long as the journal kept it, its duration growing
@@ -284,7 +293,7 @@ public sealed class TransitionJournal
     /// </para>
     /// </summary>
     /// <returns>The closing entries added, so the caller can persist them alongside the rest.</returns>
-    public IReadOnlyList<StateTransition> CloseOpen(string target, DateTimeOffset when)
+    public IReadOnlyList<StateTransition> CloseOpen(string target, DateTimeOffset when, TransitionKind? only = null)
     {
         lock (_gate)
         {
@@ -293,6 +302,7 @@ public sealed class TransitionJournal
             foreach (var (key, open) in _open)
             {
                 if (!string.Equals(key.Target, target, StringComparison.OrdinalIgnoreCase)) continue;
+                if (only is { } kind && key.Kind != kind) continue;
 
                 var lasted = when > open.When ? when - open.When : TimeSpan.Zero;
                 closing.Add(new StateTransition(
@@ -311,6 +321,44 @@ public sealed class TransitionJournal
 
             return closing;
         }
+    }
+
+    /// <summary>
+    /// Moves a target's record to its new name, open outages included, so renaming a host neither
+    /// empties its history nor cuts a running outage in two. The caller persists the result.
+    /// </summary>
+    public void Rename(string from, string to)
+    {
+        lock (_gate)
+        {
+            for (var i = 0; i < _items.Length; i++)
+                if (string.Equals(_items[i].TargetName, from, StringComparison.OrdinalIgnoreCase))
+                    _items[i] = _items[i] with { TargetName = to };
+
+            foreach (var (key, open) in _open.ToArray())
+            {
+                if (!string.Equals(key.Target, from, StringComparison.OrdinalIgnoreCase)) continue;
+                _open.Remove(key);
+                _open[(to, key.Kind)] = open with { TargetName = to };
+            }
+        }
+    }
+
+    /// <summary>
+    /// Two records of the same board as one, oldest first and without repeats: what the outage file
+    /// holds and what this run has seen, when the log is switched on again part-way through.
+    /// </summary>
+    public static IReadOnlyList<StateTransition> Merge(
+        IReadOnlyList<StateTransition> stored, IReadOnlyList<StateTransition> current)
+    {
+        // By identity rather than equality: the file keeps milliseconds of DownFor, memory keeps ticks.
+        var seen = new HashSet<(string, TransitionKind, bool, DateTimeOffset)>();
+        var merged = new List<StateTransition>(stored.Count + current.Count);
+
+        foreach (var t in stored.Concat(current))
+            if (seen.Add((t.TargetName.ToUpperInvariant(), t.Kind, t.Up, t.When))) merged.Add(t);
+
+        return [.. merged.OrderBy(t => t.When)];
     }
 
     public void Clear()

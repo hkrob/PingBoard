@@ -60,7 +60,7 @@ public sealed class TransitionLog : IDisposable
         {
             try
             {
-                RotateIfNeeded();
+                RotateIfNeeded(_path, Header);
                 File.AppendAllText(_path, line + Environment.NewLine, Encoding.UTF8);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -96,6 +96,7 @@ public sealed class TransitionLog : IDisposable
         {
             try
             {
+                RotateIfNeeded(TracePath, header: null);
                 File.AppendAllText(TracePath, text, Encoding.UTF8);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -108,20 +109,20 @@ public sealed class TransitionLog : IDisposable
     /// <summary>Sibling file holding failure traces: <c>events.csv</c> → <c>events.csv.traces.txt</c>.</summary>
     public string TracePath => _path + ".traces.txt";
 
-    private void RotateIfNeeded()
+    private static void RotateIfNeeded(string path, string? header)
     {
-        if (!File.Exists(_path) || new FileInfo(_path).Length < MaxBytes) return;
+        if (!File.Exists(path) || new FileInfo(path).Length < MaxBytes) return;
 
         // Shift .1 -> .2, drop the oldest, then move the live file down.
         for (var i = KeepFiles - 1; i >= 1; i--)
         {
-            var from = $"{_path}.{i}";
-            var to = $"{_path}.{i + 1}";
+            var from = $"{path}.{i}";
+            var to = $"{path}.{i + 1}";
             if (File.Exists(from)) File.Move(from, to, overwrite: true);
         }
 
-        File.Move(_path, _path + ".1", overwrite: true);
-        File.WriteAllText(_path, Header + Environment.NewLine, Encoding.UTF8);
+        File.Move(path, path + ".1", overwrite: true);
+        if (header is not null) File.WriteAllText(path, header + Environment.NewLine, Encoding.UTF8);
     }
 
     /// <summary>

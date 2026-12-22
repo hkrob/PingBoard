@@ -158,6 +158,40 @@ public static class TargetStatusExtensions
         or TargetStatus.Suspended
         or TargetStatus.Unknown;
 
+    /// <summary>
+    /// Order for sorting by status, worst first: what is broken, then what is struggling, then what
+    /// is not being watched, then what is fine. Beside the enum, and covered for every member by the
+    /// self-test, because as a private list in the view it silently missed the two states added later.
+    /// </summary>
+    public static int SortRank(this TargetStatus s) => s switch
+    {
+        TargetStatus.Unreachable => 0,
+        TargetStatus.DnsFail => 1,
+        TargetStatus.Refused => 2,
+        TargetStatus.HttpError => 3,
+        TargetStatus.Timeout => 4,
+        TargetStatus.Degraded => 5,
+        TargetStatus.Unknown => 6,
+        TargetStatus.Suspended => 7,
+        TargetStatus.Paused => 8,
+        _ => 9,
+    };
+
+    /// <summary>
+    /// Theme resource naming this status's colour. An HTTP error shares the refused colour: in both
+    /// the host answered and the service did not.
+    /// </summary>
+    public static string BrushKey(this TargetStatus s) => s switch
+    {
+        TargetStatus.Ok => "StatusOkBrush",
+        TargetStatus.Timeout => "StatusTimeoutBrush",
+        TargetStatus.Unreachable => "StatusUnreachableBrush",
+        TargetStatus.DnsFail => "StatusDnsBrush",
+        TargetStatus.Refused or TargetStatus.HttpError => "StatusRefusedBrush",
+        TargetStatus.Degraded => "StatusDegradedBrush",
+        _ => "StatusIdleBrush",
+    };
+
     /// <summary>Short label for the Status column.</summary>
     public static string Label(this TargetStatus s) => s switch
     {

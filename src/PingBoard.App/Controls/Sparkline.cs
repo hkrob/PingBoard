@@ -30,6 +30,13 @@ public sealed partial class Sparkline : Panel
 
     private int _renderedVersion = -1;
 
+    /// <summary>
+    /// How many of the pooled shapes the last draw used. The rest keep the size and colour of an
+    /// earlier host or an earlier history, and laying those out again showed a paused host that had
+    /// never been probed with someone else's red bars.
+    /// </summary>
+    private int _barCount;
+
     public static readonly DependencyProperty RowProperty = DependencyProperty.Register(
         nameof(Row), typeof(TargetRow), typeof(Sparkline),
         new PropertyMetadata(null, OnRowChanged));
@@ -94,6 +101,7 @@ public sealed partial class Sparkline : Panel
 
         var history = row.Target.RecentHistory(MaxBars);
         EnsureChildren(history.Length);
+        _barCount = history.Length;
 
         if (history.Length == 0)
         {
@@ -153,11 +161,11 @@ public sealed partial class Sparkline : Panel
 
     private void ArrangeExisting(Size finalSize)
     {
-        var count = Children.Count;
-        if (count == 0) return;
+        for (var i = _barCount; i < Children.Count; i++) Children[i].Arrange(new Rect(0, 0, 0, 0));
+        if (_barCount == 0) return;
 
-        var slot = finalSize.Width / count;
-        for (var i = 0; i < count; i++)
+        var slot = finalSize.Width / _barCount;
+        for (var i = 0; i < _barCount; i++)
         {
             var rect = (Rectangle)Children[i];
             rect.Arrange(new Rect(i * slot, finalSize.Height - rect.Height, rect.Width, rect.Height));

@@ -36,7 +36,7 @@ separately. Nothing in that list is stubbed.
   `LayoutCycleException` freeze) through switching and collapse/expand, a second row opened on
   Live independently, and Export → Hourly wrote the CSV through the real file picker, with an
   hour of failures exporting empty latency columns.
-- **Per-host outage history** (after 1.14.0): a host gets only its own outages (any case, newest first);
+- **Per-host outage history** (1.15): a host gets only its own outages (any case, newest first);
   each line's start, end (dated when it crossed midnight), duration and kind, "now … so far" for
   a running one, and "cause not recorded" for one rebuilt from its recovery alone; the caption's
   count; and the graph bands — placed over the hours they covered, clipped at the window's start,
@@ -46,6 +46,17 @@ separately. Nothing in that list is stubbed.
   log, a collapsed row built nothing, and the 7-day view drew red and blue bands where the seeded
   outages and degraded period were. **Not checked:** the band tooltips (UI Automation cannot read
   them), and an ongoing line's "so far" advancing on its 30-second refresh.
+- **The December 2026 review fixes** (after 1.15). By self-test: late probe results discarded, held
+  alerts, quoted values, a locked config, compaction keeping open outages, renames, status order and
+  colours. In the real app on a Windows 11 VM (UI Automation): a config locked at launch leaves the
+  saved history intact; a window saved off-screen opens on the main display; deleting a tab on a
+  board without a General tab keeps every host reachable; a rename carries its outages; the outage
+  log switched off and on closes what ended meanwhile; a webhook without an address is refused;
+  the selection survives a pause; a mixed selection pauses together; a config locked at launch, with
+  or without a `.bak`, leaves every file as it was, and Try again loads it; and a board sorted by
+  status re-orders itself with two graphs open, each keeping its range. **Not checked:** the
+  held-alert timing against a real mail server or webhook service, and the off-screen check with a
+  second monitor actually unplugged.
 - **The notification choices** (1.14): each transition maps to one event, a superseded degraded
   episode is never announced, the `NotifyEvents` INI form round-trips (including `None`) and
   ignores unknown names, a board saved before 1.14 loads with the choices its old switches made,

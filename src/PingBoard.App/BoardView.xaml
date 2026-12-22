@@ -97,7 +97,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
 
-            <Button Click="OnNewTab"
+            <Button Click="OnNewTab" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}"
                     Background="Transparent"
                     Padding="8,4"
                     ToolTipService.ToolTip="New tab"
@@ -129,22 +129,22 @@
              or a panel, neither of which yields an accessible name, and a ToolTip does not supply
              one either. Without these a screen reader announces nothing at all for these controls. -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4" Padding="10,2,10,8">
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnAddTarget" ToolTipService.ToolTip="Add target (Ins)"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnAddTarget" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}" ToolTipService.ToolTip="Add target (Ins)"
                     AutomationProperties.Name="Add target">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
                     <TextBlock Text="Add" />
                 </StackPanel>
             </Button>
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnEditTarget" ToolTipService.ToolTip="Edit selected target (F2)"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" x:Name="EditButton" Click="OnEditTarget" ToolTipService.ToolTip="Edit selected target (F2)"
                     AutomationProperties.Name="Edit selected target">
                 <TextBlock Text="&#xE70F;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
             </Button>
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnRemoveTarget" ToolTipService.ToolTip="Remove selected target (Del)"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" x:Name="RemoveButton" Click="OnRemoveTarget" ToolTipService.ToolTip="Remove selected target (Del)"
                     AutomationProperties.Name="Remove selected target">
                 <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
             </Button>
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnTogglePause" ToolTipService.ToolTip="Pause or resume selected target"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" x:Name="PauseButton" Click="OnTogglePause" ToolTipService.ToolTip="Pause or resume selected target"
                     AutomationProperties.Name="Pause or resume selected target">
                 <TextBlock Text="&#xE769;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
             </Button>
@@ -215,7 +215,7 @@
                         <MenuFlyoutItem Text="Open config…" Click="OnOpenConfig">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="Save config as…" Click="OnSaveConfigAs">
+                        <MenuFlyoutItem Text="Save config as…" Click="OnSaveConfigAs" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE792;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
@@ -256,11 +256,11 @@
                                               Text="Start with Windows"
                                               Click="OnToggleAutostart" />
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Add well-known hosts…" Click="OnAddWellKnownHosts">
+                        <MenuFlyoutItem Text="Add well-known hosts…" Click="OnAddWellKnownHosts" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                         <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="Settings…" Click="OnSettings">
+                        <MenuFlyoutItem Text="Settings…" Click="OnSettings" IsEnabled="{x:Bind Vm.BoardLoaded, Mode=OneWay}">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>
                     </MenuFlyout>
@@ -274,9 +274,14 @@
                  Margin="10,0,10,8"
                  IsOpen="{x:Bind Vm.BannerVisible, Mode=OneWay}"
                  Message="{x:Bind Vm.BannerText, Mode=OneWay}"
-                 Severity="Warning"
-                 IsClosable="True"
-                 CloseButtonClick="OnBannerClosed" />
+                 Severity="{x:Bind Vm.BannerSeverity, Mode=OneWay}"
+                 IsClosable="{x:Bind Vm.BannerClosable, Mode=OneWay}"
+                 CloseButtonClick="OnBannerClosed">
+            <InfoBar.ActionButton>
+                <Button Content="Try again" Click="OnRetryLoad"
+                        Visibility="{x:Bind Vm.RetryVisibility, Mode=OneWay}" />
+            </InfoBar.ActionButton>
+        </InfoBar>
 
         <!-- Column headers. Widths bind to the same shared object the rows use, which is what
              makes header/row misalignment structurally impossible. -->
@@ -366,6 +371,8 @@
                   FontSize="{x:Bind vm:ColumnLayout.Instance.CellFontSize, Mode=OneWay}"
                   PointerWheelChanged="OnBoardPointerWheel"
                   SelectionMode="Extended"
+                  SelectionChanged="OnSelectionChanged"
+                  PointerMoved="OnBoardPointerMoved"
                   Padding="0,2,0,8"
                   ScrollViewer.HorizontalScrollMode="Auto"
                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
@@ -477,7 +484,7 @@
                                        Foreground="{x:Bind ThemeKey, Mode=OneWay, Converter={StaticResource BrushKeyConverter}}" />
                         </StackPanel>
 
-                        <TextBlock Grid.Column="{x:Bind vm:ColumnLayout.Instance.IdxName, Mode=OneWay}"  Text="{x:Bind Name}"                    Style="{StaticResource CellTextStyle}" FontSize="{x:Bind vm:ColumnLayout.Instance.CellFontSize, Mode=OneWay}"    Visibility="{x:Bind vm:ColumnLayout.Instance.NameVis, Mode=OneWay}" />
+                        <TextBlock Grid.Column="{x:Bind vm:ColumnLayout.Instance.IdxName, Mode=OneWay}"  Text="{x:Bind Name, Mode=OneWay}"                    Style="{StaticResource CellTextStyle}" FontSize="{x:Bind vm:ColumnLayout.Instance.CellFontSize, Mode=OneWay}"    Visibility="{x:Bind vm:ColumnLayout.Instance.NameVis, Mode=OneWay}" />
                         <TextBlock Grid.Column="{x:Bind vm:ColumnLayout.Instance.IdxIp, Mode=OneWay}"  Text="{x:Bind Ip, Mode=OneWay}"         Style="{StaticResource CellTextStyle}" FontSize="{x:Bind vm:ColumnLayout.Instance.CellFontSize, Mode=OneWay}"    Visibility="{x:Bind vm:ColumnLayout.Instance.IpVis, Mode=OneWay}"         FontFamily="{StaticResource NumericFont}" />
                         <TextBlock Grid.Column="{x:Bind vm:ColumnLayout.Instance.IdxHostname, Mode=OneWay}"  Text="{x:Bind Hostname, Mode=OneWay}"   Style="{StaticResource CellTextStyle}" FontSize="{x:Bind vm:ColumnLayout.Instance.CellFontSize, Mode=OneWay}"    Visibility="{x:Bind vm:ColumnLayout.Instance.HostnameVis, Mode=OneWay}"   Opacity="0.85" />
                         <TextBlock Grid.Column="{x:Bind vm:ColumnLayout.Instance.IdxLastOk, Mode=OneWay}"  Text="{x:Bind LastOk, Mode=OneWay}"     Style="{StaticResource CellTextStyle}" FontSize="{x:Bind vm:ColumnLayout.Instance.CellFontSize, Mode=OneWay}"    Visibility="{x:Bind vm:ColumnLayout.Instance.LastOkVis, Mode=OneWay}"     Opacity="0.85" />

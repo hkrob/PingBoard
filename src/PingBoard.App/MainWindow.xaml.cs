@@ -360,8 +360,23 @@ public sealed partial class MainWindow : Window
 
         if (_uiState.WindowWidth > 200 && _uiState.WindowHeight > 150)
         {
-            AppWindow.MoveAndResize(new RectInt32(
-                _uiState.WindowX, _uiState.WindowY, _uiState.WindowWidth, _uiState.WindowHeight));
+            var saved = new RectInt32(
+                _uiState.WindowX, _uiState.WindowY, _uiState.WindowWidth, _uiState.WindowHeight);
+
+            // The display it was on may be gone, and Windows puts a window where it is told to even
+            // if nothing shows there. The title bar has to land on a screen, or it cannot be moved.
+            var titleBar = new RectInt32(saved.X, saved.Y, saved.Width, 40);
+            if (DisplayArea.GetFromRect(titleBar, DisplayAreaFallback.None) is not null)
+            {
+                AppWindow.MoveAndResize(saved);
+            }
+            else
+            {
+                var screen = DisplayArea.Primary.WorkArea;
+                AppWindow.MoveAndResize(new RectInt32(
+                    screen.X + 40, screen.Y + 40,
+                    Math.Min(saved.Width, screen.Width - 80), Math.Min(saved.Height, screen.Height - 80)));
+            }
         }
         else
         {
@@ -372,17 +387,18 @@ public sealed partial class MainWindow : Window
     private void SavePlacement()
     {
         // Never persist a minimized window's placement — restoring to it would put the window
-        // somewhere off-screen.
-        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
-            return;
+        // somewhere off-screen. The column choices below are saved either way.
+        if (AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+        {
+            var position = AppWindow.Position;
+            var size = AppWindow.Size;
 
-        var position = AppWindow.Position;
-        var size = AppWindow.Size;
+            _uiState.WindowX = position.X;
+            _uiState.WindowY = position.Y;
+            _uiState.WindowWidth = size.Width;
+            _uiState.WindowHeight = size.Height;
+        }
 
-        _uiState.WindowX = position.X;
-        _uiState.WindowY = position.Y;
-        _uiState.WindowWidth = size.Width;
-        _uiState.WindowHeight = size.Height;
         var (sharedDefault, byTab) = ColumnLayout.Instance.SnapshotForSave();
         _uiState.HiddenColumns = sharedDefault;
         _uiState.ColumnsByTab.Clear();

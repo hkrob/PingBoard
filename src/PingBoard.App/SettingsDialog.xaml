@@ -17,7 +17,16 @@
         beside it. Inline keeps the spinner inside the control's own bounds, so it cannot overlap
         anything — at the cost of ~32px, which is why these are two per row rather than three.
     -->
-    <ScrollViewer MaxHeight="520">
+    <Grid RowSpacing="10">
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- Above the scrolling part, so a refused Apply says why wherever the dialog is scrolled to. -->
+    <InfoBar x:Name="ErrorBar" IsOpen="False" Severity="Error" IsClosable="False" />
+
+    <ScrollViewer Grid.Row="1" MaxHeight="520">
         <StackPanel Spacing="14" MinWidth="420">
 
             <TextBlock Text="Probing" FontWeight="SemiBold" />
@@ -152,7 +161,7 @@
             <!-- Webhook and email were configurable only by hand-editing the ini, which made a
                  shipped feature effectively invisible. Collapsed by default so the dialog does not
                  open onto a wall of fields nobody using tray notifications needs. -->
-            <Expander Header="Send alerts to a webhook or by email" HorizontalAlignment="Stretch">
+            <Expander x:Name="AlertsExpander" Header="Send alerts to a webhook or by email" HorizontalAlignment="Stretch">
                 <StackPanel Spacing="10" Padding="0,8">
 
                     <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
@@ -160,7 +169,7 @@
 
                     <CheckBox x:Name="WebhookCheck" Content="POST to a webhook" />
                     <TextBox x:Name="WebhookUrlBox" Header="Webhook URL"
-                             PlaceholderText="https://hooks.example.com/abc" />
+                             PlaceholderText="e.g. https://hooks.example.com/abc" />
                     <PasswordBox x:Name="WebhookAuthBox" Header="Authorization header (optional)"
                                  PlaceholderText="Bearer …" />
 
@@ -197,5 +206,6 @@
 
         </StackPanel>
     </ScrollViewer>
+    </Grid>
 
 </ContentDialog>

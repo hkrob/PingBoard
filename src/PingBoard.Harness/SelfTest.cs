@@ -72,6 +72,20 @@ internal static class SelfTest
             SoftAlertWording();
             AnnouncedEpisodesAlwaysClose();
             ReverseLookupIsClaimedOnce();
+            AlertCooldownNeverLosesAnOutage();
+            SilentMailServerTimesOut();
+            HashInNamesRoundTrips(scratch);
+            LockedConfigIsNotAnEmptyBoard(scratch);
+            CompactionAtLoadKeepsOpenOutages(scratch);
+            OutageStartMatchesItsLength();
+            TraceFileRotates(scratch);
+            LateResultsAreDiscarded();
+            EditsApplyAtOnce();
+            HealthyNamesAreLookedUpAgain();
+            EveryStatusIsRankedAndColoured();
+            RenameKeepsOutageHistory();
+            OutageLogRejoinsItsFile();
+            UnusableAlertChannelsAreExplained();
         }
         finally
         {
@@ -3272,6 +3286,410 @@ internal static class SelfTest
         Check("reverse: nor again once answered, even with no PTR", !literal.TryBeginReverseLookup());
 
         Check("reverse: a target entered by name is never looked up", !named.TryBeginReverseLookup());
+    }
+
+    // ------------------------------------------------------------ December 2026 review
+
+    /// <summary>
+    /// The flap window may delay an alert, never lose the current state. A host that dropped,
+    /// recovered and dropped again inside the window had its second "down" discarded, so the last
+    /// message anyone received was "recovered" for a host that stayed down.
+    /// </summary>
+    private static void AlertCooldownNeverLosesAnOutage()
+    {
+        var prefix = $"http://localhost:{FreePort()}/";
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add(prefix);
+        try { listener.Start(); }
+        catch (System.Net.HttpListenerException)
+        {
+            Check("cooldown: SKIPPED — could not bind a local listener", false);
+            return;
+        }
+
+        var bodies = new List<string>();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var context = await listener.GetContextAsync().ConfigureAwait(false);
+                    using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
+                    {
+                        var body = await reader.ReadToEndAsync().ConfigureAwait(false);
+                        lock (bodies) bodies.Add(body);
+                    }
+                    context.Response.StatusCode = 200;
+                    context.Response.Close();
+                }
+            }
+            catch (Exception ex) when (ex is System.Net.HttpListenerException or ObjectDisposedException or InvalidOperationException) { }
+        });
+
+        var dispatcher = new AlertDispatcher(new AlertSettings
+        {
+            WebhookEnabled = true, WebhookUrl = prefix, MinIntervalSeconds = 2, Events = NotifyEvents.All,
+        });
+
+        void Send(string name, bool up, TransitionKind kind = TransitionKind.Hard) => dispatcher.Enqueue(
+            new StateTransition(name, up, DateTimeOffset.Now, TimeSpan.Zero,
+                up ? TargetStatus.Ok : kind == TransitionKind.Degraded ? TargetStatus.Degraded : TargetStatus.Timeout,
+                3, kind), "192.0.2.1");
+
+        string Events(string name)
+        {
+            lock (bodies)
+                return string.Join(',', bodies.Where(b => b.Contains($"\"target\":\"{name}\"", StringComparison.Ordinal))
+                    .Select(b => b.Split("\"event\":\"")[1].Split('"')[0]));
+        }
+
+        // Down, back, and down again for good, all inside the window.
+        Send("stays-down", false); Send("stays-down", true); Send("stays-down", false);
+
+        // The same, but it comes back: the second pair is the noise the window exists to remove.
+        Send("blip", false); Send("blip", true); Send("blip", false); Send("blip", true);
+
+        // Renamed while its second "down" is held, then back: still a blip.
+        Send("old-name", false); Send("old-name", true); Send("old-name", false);
+        dispatcher.Rename("old-name", "new-name");
+        Send("new-name", true);
+
+        // Slow, then gone. Two different things to know, not one repeated.
+        Send("slow-then-gone", false, TransitionKind.Degraded); Send("slow-then-gone", false);
+
+        Thread.Sleep(800);
+        Check("cooldown: a second outage inside the window is held back at first",
+            Events("stays-down") == "down,recovered");
+        Check("cooldown: a held alert follows a rename, so the recovery still cancels it",
+            Events("old-name") == "down,recovered" && Events("new-name").Length == 0);
+        Check("cooldown: a degraded alert does not swallow the outage that follows it",
+            Events("slow-then-gone") == "degraded,down");
+
+        Thread.Sleep(2400);
+        Check("cooldown: a host still down when the window ends is announced",
+            Events("stays-down") == "down,recovered,down");
+        Check("cooldown: one that came back inside the window sends neither half",
+            Events("blip") == "down,recovered");
+
+        _ = dispatcher.DisposeAsync().AsTask().Wait(8000);
+        listener.Stop();
+    }
+
+    /// <summary>
+    /// A mail server that accepts the connection and then says nothing must cost one timeout, not
+    /// every later alert: <c>SmtpClient.Timeout</c> applies only to the synchronous Send.
+    /// </summary>
+    private static void SilentMailServerTimesOut()
+    {
+        var silent = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        silent.Start();
+        var port = ((System.Net.IPEndPoint)silent.LocalEndpoint).Port;
+
+        var settings = new AlertSettings
+        {
+            EmailEnabled = true, SmtpHost = "127.0.0.1", SmtpPort = port, SmtpUseStartTls = false,
+            EmailFrom = "from@example.com", EmailTo = "to@example.com", TimeoutMs = 1000,
+        };
+
+        var dispatcher = new AlertDispatcher(new AlertSettings());
+        var send = Task.Run(() => dispatcher.SendTestAsync(settings, CancellationToken.None));
+        var finished = send.Wait(5000);
+
+        Check("mail: a silent server gives up at the timeout", finished);
+        Check("mail: and says so", finished && send.Result?.Contains("timed out", StringComparison.Ordinal) == true);
+
+        silent.Stop();
+        _ = dispatcher.DisposeAsync().AsTask().Wait(6000);
+    }
+
+    /// <summary>
+    /// A value holding " #" or " ;" is the start of a comment to the parser, so names like
+    /// "Rack #3" came back as "Rack" after a restart and the target moved to another tab.
+    /// </summary>
+    private static void HashInNamesRoundTrips(string dir)
+    {
+        var path = Path.Combine(dir, "hash.ini");
+        var target = new TargetConfig { Name = "sw #1", Address = "192.0.2.1", Tab = "Rack #3", Site = "Unit ;4" };
+        var tabs = new[] { new TabConfig { Name = "Rack #3", SelectedSites = ["London, UK", "Paris #2"] } };
+
+        ConfigStore.Save(path, new Settings { LogPath = "logs #1/events.csv" }, [target], tabs: tabs);
+        var loaded = ConfigStore.Load(path);
+
+        Check("hash: a tab name keeps its #", loaded.Targets[0].Tab == "Rack #3");
+        Check("hash: no second, truncated tab appears", loaded.Tabs.Count == 1);
+        Check("hash: a site name keeps its ;", loaded.Targets[0].Site == "Unit ;4");
+        Check("hash: a path keeps its #", loaded.Settings.LogPath == "logs #1/events.csv");
+        Check("hash: a site filter keeps commas and #",
+            loaded.Tabs[0].SelectedSites.SequenceEqual(["London, UK", "Paris #2"]));
+
+        var ini = new IniFile();
+        string[] awkward = ["\"quoted\"", "\"a\" #b", "\"a #b\"", "say \"x ;y\"", "plain;semi", "#lead"];
+        for (var i = 0; i < awkward.Length; i++) ini.GetOrAdd("s").Set("k" + i, awkward[i]);
+        var back = IniFile.Parse(ini.Serialize()).Find("s")!;
+        Check("hash: quotes and comment marks survive in any mix",
+            awkward.Select((v, i) => back.Get("k" + i) == v).All(ok => ok));
+
+        var hand = IniFile.Parse("[s]\na=5 ; five\nb=\"x\"\nc=\"Rack #3\" ; the third\n").Find("s")!;
+        Check("hash: a hand-written comment is still a comment", hand.Get("a") == "5" && hand.Get("c") == "Rack #3");
+        Check("hash: quotes that protect nothing are left as typed", hand.Get("b") == "\"x\"");
+    }
+
+    /// <summary>
+    /// A locked config is not a missing one: reading it as an empty board lets the next save
+    /// replace the real one, and exit replace thirty days of history.
+    /// </summary>
+    private static void LockedConfigIsNotAnEmptyBoard(string dir)
+    {
+        var path = Path.Combine(dir, "locked.ini");
+        ConfigStore.Save(path, new Settings(), [new TargetConfig { Name = "first", Address = "192.0.2.1" }]);
+
+        var threw = false;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            try { _ = ConfigStore.Load(path); }
+            catch (IOException) { threw = true; }
+        }
+        Check("locked: an unreadable config with no backup is an error, not an empty board", threw);
+
+        // Now with a backup, one edit older than the file.
+        ConfigStore.Save(path, new Settings(), [new TargetConfig { Name = "second", Address = "192.0.2.2" }]);
+        threw = false;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            try { _ = ConfigStore.Load(path); }
+            catch (IOException) { threw = true; }
+        }
+        Check("locked: an older backup does not stand in for a file that is only busy", threw);
+        Check("locked: nor replace it", ConfigStore.Load(path).Targets is [{ Name: "second" }]);
+
+        // A lock that lifts straight away (a sync tool, a virus scanner) is waited out.
+        var brief = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        _ = Task.Run(async () => { await Task.Delay(120).ConfigureAwait(false); await brief.DisposeAsync().ConfigureAwait(false); });
+        Check("locked: a brief lock is waited out", ConfigStore.Load(path).Targets is [{ Name: "second" }]);
+    }
+
+    /// <summary>Compacting an oversized file at load must keep an outage that is still open.</summary>
+    private static void CompactionAtLoadKeepsOpenOutages(string dir)
+    {
+        var path = Path.Combine(dir, "oversized.csv");
+        var start = DateTimeOffset.Now.AddDays(-2);
+        var rows = new List<StateTransition> { new("dead", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3) };
+        for (var i = 0; i < TransitionJournal.Capacity * 2 + 10; i++)
+            rows.Add(new("noise", i % 2 == 1, start.AddSeconds(i + 1), TimeSpan.FromSeconds(1), TargetStatus.Timeout, 3));
+        new OutageStore(path).Rewrite(rows);
+
+        _ = new OutageStore(path).Load();                       // compacts
+        var journal = new TransitionJournal();
+        journal.Restore(new OutageStore(path).Load());          // what the next run sees
+        Check("compaction: an outage still open survives it",
+            journal.Outages(DateTimeOffset.Now).Any(o => o.TargetName == "dead" && o.Ongoing));
+        Check("compaction: and the file did shrink",
+            File.ReadAllLines(path).Length < TransitionJournal.Capacity * 2);
+    }
+
+    /// <summary>
+    /// The start, end and length of an outage must agree. One that began inside a maintenance
+    /// window is announced when the window closes, and was listed as starting then while its
+    /// length ran from the first failure: "04:00 – 05:00 · 3h 0m".
+    /// </summary>
+    private static void OutageStartMatchesItsLength()
+    {
+        var journal = new TransitionJournal();
+        var began = new DateTimeOffset(2026, 9, 1, 2, 0, 0, TimeSpan.Zero);
+        journal.Add(new StateTransition("db", false, began.AddHours(2), TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new StateTransition("db", true, began.AddHours(3), TimeSpan.FromHours(3), TargetStatus.Ok, 3));
+
+        var o = journal.Outages(began.AddHours(4)).Single();
+        Check("outage start: runs from the first failure, not the announcement", o.Start == began);
+        Check("outage start: end minus start is the length shown", o.End - o.Start == o.Duration);
+        Check("outage start: the cause is still the one announced", o.Cause == TargetStatus.Timeout);
+    }
+
+    /// <summary>The failure-trace file rotates like the events CSV beside it.</summary>
+    private static void TraceFileRotates(string dir)
+    {
+        var log = new TransitionLog(Path.Combine(dir, "rotate.csv"));
+        File.WriteAllText(log.TracePath, new string('x', 5 * 1024 * 1024 + 1));
+        log.WriteTrace(new TraceResult("gw", System.Net.IPAddress.Loopback, [], false, DateTimeOffset.Now));
+        Check("traces: a full file is set aside", File.Exists(log.TracePath + ".1")
+            && new FileInfo(log.TracePath).Length < 10_000);
+        log.Dispose();
+    }
+
+    /// <summary>
+    /// A probe takes up to its timeout to finish, and what it asked about can change meanwhile. Its
+    /// answer then belongs to nothing: it must not raise "down" for a host just paused or removed,
+    /// nor put the old address back on one that was just edited.
+    /// </summary>
+    private static void LateResultsAreDiscarded()
+    {
+        var old = System.Net.IPAddress.Parse("192.0.2.1");
+        var now = DateTimeOffset.Now;
+        var config = new TargetConfig { Name = "t", Address = "old.example.com" };
+
+        var edited = new PingTarget(config, new Settings());
+        edited.SetResolved(old);
+        var asked = edited.Epoch;
+        var moved = config.Clone();
+        moved.Address = "new.example.com";
+        edited.UpdateConfig(moved);
+        edited.Record(ProbeResult.Ok(3, old, 1000, now), 3, true, default, out _, asked);
+        Check("late: a reply from the old address does not bring it back", edited.ResolvedAddress is null);
+        edited.SetResolved(old, asked);
+        Check("late: nor does a lookup of the old name", edited.ResolvedAddress is null);
+        edited.SetReverseName("old-host", asked);
+        Check("late: nor a reverse lookup", !edited.HasReverseName);
+        Check("late: and the reply is not counted", edited.Counters.Total == 0);
+        edited.Record(ProbeResult.Ok(3, old, 1000, now), 3, true, default, out _, edited.Epoch);
+        Check("late: a current reply is", edited.Counters.OkCount == 1);
+
+        var renamed = edited.Epoch;
+        var other = moved.Clone();
+        other.Name = "t2";
+        edited.UpdateConfig(other);
+        Check("late: a rename alone does not discard a probe", edited.Epoch == renamed);
+
+        PingTarget Failing() => new(new TargetConfig { Name = "f", Address = "192.0.2.1" }, new Settings());
+        bool Silent(PingTarget t, int epoch) =>
+            t.Record(ProbeResult.Fail(TargetStatus.Timeout, 1000, now), 1, true, default, out _, epoch) is null
+            && t.Counters.Total == 0;
+
+        var paused = Failing(); var e1 = paused.Epoch;
+        var off = paused.Config.Clone(); off.Enabled = false; paused.UpdateConfig(off);
+        Check("late: a target paused mid-probe raises nothing", Silent(paused, e1));
+
+        var tabOff = Failing(); var e2 = tabOff.Epoch;
+        tabOff.TabEnabled = false;
+        Check("late: nor one whose tab was switched off", Silent(tabOff, e2));
+
+        var asleep = Failing(); var e3 = asleep.Epoch;
+        asleep.ForceStatus(TargetStatus.Suspended); asleep.ForceStatus(TargetStatus.Unknown);
+        Check("late: nor a probe sent before a sleep and answered after it", Silent(asleep, e3));
+
+        var removed = Failing(); var e4 = removed.Epoch;
+        removed.Dispose();
+        Check("late: nor one that was removed", Silent(removed, e4));
+    }
+
+    /// <summary>An edited interval or address applies now, not when the old interval runs out.</summary>
+    private static void EditsApplyAtOnce()
+    {
+        var config = new TargetConfig { Name = "slow", Address = "192.0.2.1", IntervalMs = 3_600_000 };
+        var target = new PingTarget(config, new Settings()) { NextDueTick = long.MaxValue };
+
+        var renamed = config.Clone(); renamed.Name = "slower";
+        target.UpdateConfig(renamed);
+        Check("edit: a rename leaves the schedule alone", target.NextDueTick == long.MaxValue);
+
+        var faster = renamed.Clone(); faster.IntervalMs = 5000;
+        target.UpdateConfig(faster);
+        Check("edit: a shorter interval takes effect at once", target.NextDueTick <= Environment.TickCount64);
+        target.Dispose();
+    }
+
+    /// <summary>
+    /// <c>DnsCacheSeconds</c> is how long a name is trusted. A host that kept answering was never
+    /// looked up again, so one that had moved went on being probed at its old address.
+    /// </summary>
+    private static void HealthyNamesAreLookedUpAgain()
+    {
+        var target = new PingTarget(new TargetConfig { Name = "n", Address = "host.example.com" }, new Settings());
+        Check("dns age: a new target needs a lookup", target.NeedsReresolve(3, 60_000));
+        target.SetResolved(System.Net.IPAddress.Loopback);
+        Check("dns age: a fresh address is trusted", !target.NeedsReresolve(3, 60_000));
+        Thread.Sleep(40);
+        Check("dns age: an old one is not", target.NeedsReresolve(3, 10));
+
+        var literal = new PingTarget(new TargetConfig { Name = "l", Address = "192.0.2.1" }, new Settings());
+        literal.SetResolved(System.Net.IPAddress.Parse("192.0.2.1"));
+        Thread.Sleep(40);
+        Check("dns age: a literal address never ages", !literal.NeedsReresolve(3, 10));
+        target.Dispose(); literal.Dispose();
+    }
+
+    /// <summary>
+    /// Every status needs a place in the status sort and a colour. HTTP errors had neither: a
+    /// server answering 500 to everything was drawn in the grey of a paused host and sorted with
+    /// the healthy ones, and degraded sorted level with OK.
+    /// </summary>
+    private static void EveryStatusIsRankedAndColoured()
+    {
+        var all = Enum.GetValues<TargetStatus>();
+        var worstUp = all.Where(s => s.IsFailure()).Max(s => s.SortRank());
+
+        Check("status sort: every failure comes before anything that is up or idle",
+            all.Where(s => !s.IsFailure()).All(s => s.SortRank() > worstUp));
+        Check("status sort: degraded comes next, and OK comes last",
+            all.Where(s => !s.IsFailure() && s != TargetStatus.Degraded)
+               .All(s => s.SortRank() > TargetStatus.Degraded.SortRank())
+            && all.All(s => s == TargetStatus.Ok || s.SortRank() < TargetStatus.Ok.SortRank()));
+        Check("status colour: no failure is drawn as idle",
+            all.Where(s => s.IsFailure() || s.IsOk()).All(s => s.BrushKey() != TargetStatus.Paused.BrushKey()));
+    }
+
+    /// <summary>A renamed host keeps its outage history, running outage included.</summary>
+    private static void RenameKeepsOutageHistory()
+    {
+        var start = DateTimeOffset.Now.AddHours(-2);
+        var journal = new TransitionJournal();
+        journal.Add(new("old", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new("old", true, start.AddMinutes(5), TimeSpan.FromMinutes(5), TargetStatus.Ok, 3));
+        journal.Add(new("OLD", false, start.AddHours(1), TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new("other", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Rename("old", "new");
+
+        var outages = journal.Outages(DateTimeOffset.Now);
+        Check("rename: both outages follow the host", outages.Count(o => o.TargetName == "new") == 2
+            && !outages.Any(o => o.TargetName.Equals("old", StringComparison.OrdinalIgnoreCase)));
+        Check("rename: the running one is still running, once", outages.Count(o => o.TargetName == "new" && o.Ongoing) == 1);
+        Check("rename: other hosts are untouched", outages.Any(o => o.TargetName == "other" && o.Ongoing));
+
+        journal.Add(new("new", true, DateTimeOffset.Now, TimeSpan.FromHours(1), TargetStatus.Ok, 3));
+        Check("rename: and its recovery closes it", !journal.Outages(DateTimeOffset.Now).Any(o => o.TargetName == "new" && o.Ongoing));
+    }
+
+    /// <summary>Switching the outage log back on joins what the file held to what happened since.</summary>
+    private static void OutageLogRejoinsItsFile()
+    {
+        var start = DateTimeOffset.Now.AddHours(-3);
+        StateTransition down = new("gw", false, start, TimeSpan.Zero, TargetStatus.Timeout, 3);
+        StateTransition up = new("gw", true, start.AddHours(1), TimeSpan.FromHours(1), TargetStatus.Ok, 3);
+        StateTransition older = new("gw", false, start.AddDays(-1), TimeSpan.Zero, TargetStatus.Timeout, 3);
+
+        var journal = new TransitionJournal();
+        journal.Restore(TransitionJournal.Merge([older, down], [down, up]));
+        Check("rejoin: nothing is repeated", journal.Snapshot().Count == 3);
+        Check("rejoin: a recovery missed by the file closes its outage", journal.OpenOutages().Count == 0);
+        Check("rejoin: a log off since launch does not empty the file",
+            TransitionJournal.Merge([older, down], []).Count == 2);
+
+        var target = new PingTarget(new TargetConfig { Name = "gw", Address = "192.0.2.1" }, new Settings());
+        Check("rejoin: a target knows whether it has an outage open", !target.HasAnnounced(TransitionKind.Hard));
+        target.RestoreOpenOutage(TransitionKind.Hard, start, DateTimeOffset.Now);
+        Check("rejoin: and says so when it does", target.HasAnnounced(TransitionKind.Hard));
+        target.Dispose();
+    }
+
+    /// <summary>A channel that is switched on but cannot send is refused, with the reason.</summary>
+    private static void UnusableAlertChannelsAreExplained()
+    {
+        static string? Why(bool web, string url, bool mail, string host = "smtp.example.com",
+            string from = "a@example.com", string to = "b@example.com") =>
+            AlertSettings.WhyUnusable(web, url, mail, host, from, to);
+
+        Check("sinks: nothing switched on needs nothing", Why(false, "", false, "", "", "") is null);
+        Check("sinks: a usable pair passes", Why(true, "https://hooks.example.com/x", true) is null);
+        Check("sinks: several recipients pass", Why(false, "", true, to: "a@example.com, b@example.com") is null);
+        Check("sinks: a webhook without a scheme is refused", Why(true, "hooks.example.com/x", false) is not null);
+        Check("sinks: email without a server is refused", Why(false, "", true, host: " ") is not null);
+        Check("sinks: email without a recipient is refused", Why(false, "", true, to: "") is not null);
+
+        var journal = new TransitionJournal();
+        journal.Add(new("x", false, DateTimeOffset.Now, TimeSpan.Zero, TargetStatus.Timeout, 3));
+        journal.Add(new("x", false, DateTimeOffset.Now, TimeSpan.Zero, TargetStatus.Degraded, 0, TransitionKind.Degraded));
+        Check("close: one kind can be closed on its own",
+            journal.CloseOpen("x", DateTimeOffset.Now, TransitionKind.Degraded).Count == 1 && journal.OpenOutages().Count == 1);
     }
 
     private static void Check(string name, bool ok)

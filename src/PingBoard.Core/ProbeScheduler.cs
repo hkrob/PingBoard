@@ -270,6 +270,9 @@ public sealed class ProbeScheduler : IAsyncDisposable
                 {
                     if (ct.IsCancellationRequested) break;
 
+                    // Before the check below, so a pause landing after it still outdates the probe.
+                    var epoch = target.Epoch;
+
                     // Paused covers both "this host is paused" and "this host's tab is switched
                     // off". Note what is deliberately absent: nothing here asks which tab is on
                     // screen. A target in a background tab is probed exactly like any other.
@@ -307,7 +310,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
 
                     target.NextDueTick = now + target.IntervalFrom(_settings);
                     Interlocked.Increment(ref _outstanding);
-                    _ = ProbeOneAsync(target, concurrency, ct);
+                    _ = ProbeOneAsync(target, epoch, concurrency, ct);
                 }
             }
         }
@@ -317,7 +320,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
         }
     }
 
-    private async Task ProbeOneAsync(PingTarget target, SemaphoreSlim concurrency, CancellationToken ct)
+    private async Task ProbeOneAsync(PingTarget target, int epoch, SemaphoreSlim concurrency, CancellationToken ct)
     {
         var settings = _settings;
 
@@ -325,15 +328,18 @@ public sealed class ProbeScheduler : IAsyncDisposable
         {
             var address = target.ResolvedAddress;
 
-            if (target.NeedsReresolve(settings.FailuresBeforeReresolve))
+            if (target.NeedsReresolve(settings.FailuresBeforeReresolve, settings.DnsCacheSeconds * 1000L))
             {
-                address = await _dns.ResolveAsync(
+                var fresh = await _dns.ResolveAsync(
                     target.Config.Address,
                     settings.PreferIPv4,
                     forceRefresh: address is not null,
                     ct).ConfigureAwait(false);
 
-                target.SetResolved(address);
+                // A host that is answering is not failed because its name server hiccuped during a
+                // routine refresh: its address is kept until the next one is due.
+                if (fresh is not null || target.IsFailing(settings.FailuresBeforeReresolve)) address = fresh;
+                target.SetResolved(address, epoch);
             }
 
             if (address is null)
@@ -342,7 +348,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
                 // you looking at the wrong layer.
                 var dnsFail = ProbeResult.Fail(
                     TargetStatus.DnsFail, Environment.TickCount64, DateTimeOffset.Now);
-                RecordAndNotify(target, dnsFail, settings);
+                RecordAndNotify(target, epoch, dnsFail, settings);
                 return;
             }
 
@@ -350,12 +356,12 @@ public sealed class ProbeScheduler : IAsyncDisposable
                 .ProbeAsync(address, target.OptionsFrom(settings), ct)
                 .ConfigureAwait(false);
 
-            RecordAndNotify(target, result, settings);
+            RecordAndNotify(target, epoch, result, settings);
 
             // Populate the Hostname column for targets entered by IP. Fire-and-forget by design:
             // a reverse lookup must never delay or fail a probe.
             if (!ct.IsCancellationRequested && target.TryBeginReverseLookup())
-                _ = ReverseLookupAsync(target, address, ct);
+                _ = ReverseLookupAsync(target, epoch, address, ct);
         }
         catch (OperationCanceledException)
         {
@@ -373,7 +379,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
             // A probe must never take the loop down with it.
             var failure = ProbeResult.Fail(
                 TargetStatus.Timeout, Environment.TickCount64, DateTimeOffset.Now);
-            RecordAndNotify(target, failure, settings);
+            RecordAndNotify(target, epoch, failure, settings);
         }
         finally
         {
@@ -383,7 +389,7 @@ public sealed class ProbeScheduler : IAsyncDisposable
         }
     }
 
-    private void RecordAndNotify(PingTarget target, in ProbeResult result, Settings settings)
+    private void RecordAndNotify(PingTarget target, int epoch, in ProbeResult result, Settings settings)
     {
         // A result that landed while we were going to sleep must not be counted.
         if (_suspended) return;
@@ -401,7 +407,8 @@ public sealed class ProbeScheduler : IAsyncDisposable
             target.FailuresBeforeDownFrom(settings),
             !quiet,
             target.ThresholdsFrom(settings),
-            out var soft);
+            out var soft,
+            epoch);
 
         if (transition is { } t)
         {
@@ -606,12 +613,12 @@ public sealed class ProbeScheduler : IAsyncDisposable
         _ => "unexpected error reading certificate",
     };
 
-    private async Task ReverseLookupAsync(PingTarget target, System.Net.IPAddress address, CancellationToken ct)
+    private async Task ReverseLookupAsync(PingTarget target, int epoch, System.Net.IPAddress address, CancellationToken ct)
     {
         try
         {
             var name = await _dns.ReverseAsync(address, ct).ConfigureAwait(false);
-            target.SetReverseName(name ?? "");
+            target.SetReverseName(name ?? "", epoch);
         }
         catch (OperationCanceledException) { /* shutting down */ }
         catch (Exception) { /* best-effort only */ }

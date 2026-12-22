@@ -30,7 +30,7 @@ public sealed partial class TargetRow : ObservableObject
     /// <summary>The live engine object. The UI reads snapshots from it; it never reads the UI.</summary>
     public PingTarget Target { get; }
 
-    public string Name => Target.Config.Name;
+    [ObservableProperty] public partial string Name { get; private set; } = "";
 
     [ObservableProperty] public partial string StatusLabel { get; private set; } = "—";
     [ObservableProperty] public partial string StatusGlyph { get; private set; } = "";
@@ -314,6 +314,7 @@ public sealed partial class TargetRow : ObservableObject
     {
         var s = Target.Snapshot();
         Snapshot = s;
+        Name = s.Name;
 
         var now = DateTimeOffset.Now;
 
@@ -350,7 +351,7 @@ public sealed partial class TargetRow : ObservableObject
 
         StatusLabel = s.Status.Label();
         StatusGlyph = s.Status.Glyph();
-        ThemeKey = BrushKeyFor(s.Status);
+        ThemeKey = s.Status.BrushKey();
         RefreshTrace();
 
         // Paused and suspended rows are dimmed so the eye skips them, but they keep their glyph
@@ -468,17 +469,6 @@ public sealed partial class TargetRow : ObservableObject
 
         return cert.Trusted ? line : line + " — not trusted";
     }
-
-    private static string BrushKeyFor(TargetStatus status) => status switch
-    {
-        TargetStatus.Ok => "StatusOkBrush",
-        TargetStatus.Timeout => "StatusTimeoutBrush",
-        TargetStatus.Unreachable => "StatusUnreachableBrush",
-        TargetStatus.DnsFail => "StatusDnsBrush",
-        TargetStatus.Refused => "StatusRefusedBrush",
-        TargetStatus.Degraded => "StatusDegradedBrush",
-        _ => "StatusIdleBrush",
-    };
 
     /// <summary>
     /// Recent times read as "how long ago"; older ones as a clock time. A monitoring board is

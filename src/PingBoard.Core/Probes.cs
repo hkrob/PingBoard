@@ -90,7 +90,8 @@ public sealed class IcmpProbe : IProbe
         {
             throw;
         }
-        catch (Exception ex) when (ex is PingException or InvalidOperationException or SocketException)
+        catch (Exception ex) when (ex is PingException or SocketException
+                                      or (InvalidOperationException and not ObjectDisposedException))
         {
             // A PingException generally means the local stack could not send at all. That is not a
             // statement about the target, so record it as a timeout rather than "unreachable".

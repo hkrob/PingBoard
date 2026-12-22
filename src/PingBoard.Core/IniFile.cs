@@ -65,9 +65,13 @@ public sealed class IniFile
             var value = line[(eq + 1)..].Trim();
 
             // Strip trailing inline comments, but only when preceded by whitespace, so a value
-            // that legitimately contains ';' or '#' survives.
-            var cut = FindInlineComment(value);
-            if (cut >= 0) value = value[..cut].TrimEnd();
+            // that legitimately contains ';' or '#' survives. One that has both is written quoted.
+            if (Unquote(value) is { } quoted) value = quoted;
+            else
+            {
+                var cut = FindInlineComment(value);
+                if (cut >= 0) value = value[..cut].TrimEnd();
+            }
 
             if (key.Length == 0) continue;
             (current ??= ini.GetOrAdd("")).Set(key, value);
@@ -84,6 +88,39 @@ public sealed class IniFile
         return -1;
     }
 
+    /// <summary>
+    /// A value as it goes into the file: quoted, with inner quotes doubled, only when part of it
+    /// would otherwise be read back as a comment. "Rack #3" used to return as "Rack".
+    /// </summary>
+    private static string Quote(string value) =>
+        FindInlineComment(value) < 0 ? value : '"' + value.Replace("\"", "\"\"", StringComparison.Ordinal) + '"';
+
+    /// <summary>
+    /// Undoes <see cref="Quote"/>, or null when the value is not one it wrote. Quotes that protect
+    /// nothing are left alone, so a file from an earlier version whose value simply has quotes in
+    /// it still means what it did.
+    /// </summary>
+    private static string? Unquote(string value)
+    {
+        if (value.Length < 2 || value[0] != '"') return null;
+
+        var inner = new StringBuilder(value.Length);
+        for (var i = 1; i < value.Length; i++)
+        {
+            if (value[i] != '"') { inner.Append(value[i]); continue; }
+            if (i + 1 < value.Length && value[i + 1] == '"') { inner.Append('"'); i++; continue; }
+
+            // The closing quote: only a comment may follow it.
+            var rest = value[(i + 1)..];
+            if (rest.Length > 0 && !(char.IsWhiteSpace(rest[0]) && rest.TrimStart()[0] is ';' or '#')) return null;
+
+            var text = inner.ToString();
+            return FindInlineComment(text) >= 0 ? text : null;
+        }
+
+        return null;
+    }
+
     public static IniFile Load(string path) => Parse(File.ReadAllText(path, Encoding.UTF8));
 
     public string Serialize()
@@ -97,7 +134,7 @@ public sealed class IniFile
 
             sb.Append('[').Append(section.Name).AppendLine("]");
             foreach (var (key, value) in section.Entries)
-                sb.Append(key).Append('=').AppendLine(value);
+                sb.Append(key).Append('=').AppendLine(Quote(value));
             sb.AppendLine();
         }
         return sb.ToString();
@@ -152,9 +189,18 @@ public sealed class IniFile
 
     /// <summary>
     /// Loads <paramref name="path"/>, falling back to the <c>.bak</c> written by
-    /// <see cref="SaveAtomic"/> if the main file is missing or unparseable, and clearing any
+    /// <see cref="SaveAtomic"/> if the main file is missing or cannot be read, and clearing any
     /// orphaned <c>.tmp</c> left by an interrupted save.
+    /// <para>
+    /// A file that is there but locked is waited for briefly, since sync tools and virus scanners
+    /// hold one only for a moment. If it stays locked and there is no backup the exception is let
+    /// through: an empty document would look like an empty board, and be saved over the real one.
+    /// </para>
     /// </summary>
+    private static bool IsLocked(IOException ex) =>
+        (ex.HResult & 0xFFFF) is 32 or 33                       // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+        || (!OperatingSystem.IsWindows() && ex.GetType() == typeof(IOException));
+
     public static IniFile LoadResilient(string path)
     {
         var full = Path.GetFullPath(path);
@@ -168,10 +214,19 @@ public sealed class IniFile
             try { File.Delete(temp); } catch (IOException) { /* best effort */ }
         }
 
-        if (File.Exists(full))
+        for (var attempt = 1; File.Exists(full); attempt++)
         {
             try { return Load(full); }
-            catch (IOException) { /* fall through to the backup */ }
+            catch (FileNotFoundException) { break; }
+            catch (IOException) when (attempt < 5) { Thread.Sleep(100); }
+            catch (IOException ex) when (!IsLocked(ex) && File.Exists(backup))
+            {
+                // Damaged on disk rather than busy. Not copied over it, in case it can be recovered.
+                return Load(backup);
+            }
+
+            // Still locked: thrown to the caller. The backup is one edit older than a file that is
+            // perfectly good, and a board loaded from it would be saved over the newer one.
         }
 
         if (File.Exists(backup))
