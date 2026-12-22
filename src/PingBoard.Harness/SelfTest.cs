@@ -91,6 +91,7 @@ internal static class SelfTest
             HostsBehindADeadRouterAreNotDown(scratch);
             OneRouterOutageIsOneAlert();
             TheWeeklySummaryIsSentOnceAndSaysWhatHappened(scratch);
+            ABackupBringsBackTheBoard(scratch);
         }
         finally
         {
@@ -4176,6 +4177,89 @@ internal static class SelfTest
             && AlertSettings.WhyUnusable(true, "https://example.com/", false, "", "", "", weekly: true) is null);
         Check("weekly: off unless asked for, and nonsense is Monday", ConfigStore.Load(ini).Alerts is
             { WeeklySummary: false, WeeklySummaryDay: DayOfWeek.Monday });
+    }
+
+    /// <summary>
+    /// Backups are only worth having if the restore works, and a restore that goes wrong must leave
+    /// the board it was meant to rescue.
+    /// </summary>
+    private static void ABackupBringsBackTheBoard(string dir)
+    {
+        var folder = Path.Combine(dir, "backups");
+        Directory.CreateDirectory(folder);
+        var board = Path.Combine(folder, "my board.ini");
+        var state = ConfigStore.StatePathFor(board);
+        var outages = ConfigStore.OutagePathFor(board);
+        var kept = BoardBackup.FolderFor(board);
+        var day = new DateTime(2026, 12, 1, 8, 0, 0);
+
+        static void Put(string path, string text) => File.WriteAllText(path, text);
+        string Take(BackupKind kind, DateTime when) => BoardBackup.Write(board, BoardBackup.Read(board), kind, when);
+
+        Put(board, "[Settings]\n[Target:a]\nAddress=192.0.2.1\n[Target:b]\nAddress=192.0.2.2\n");
+        Put(state, "[Target:a]\nOkCount=5\n");
+        Put(outages, "old outages");
+
+        Check("backup: due when there is none", BoardBackup.IsDue(board, day));
+        var first = Take(BackupKind.Daily, day);
+        Check("backup: once a day", !BoardBackup.IsDue(board, day.AddHours(15)) && BoardBackup.IsDue(board, day.AddHours(16)));
+        Check("backup: listed with what is in it", BoardBackup.List(board) is [{ Targets: 2, Kind: BackupKind.Daily, Bytes: > 0 } one] && one.Taken == day);
+
+        // The wrong tab was removed, and everything saved over since.
+        Put(board, "[Settings]\n"); Put(state, "[Target:x]\n"); Put(outages, "new outages"); Put(board + ".bak", "[Settings]\n");
+        BoardBackup.Restore(board, BoardBackup.Open(first));
+        Check("backup: a restore brings all three files back", File.ReadAllText(board).Contains("[Target:b]", StringComparison.Ordinal)
+            && File.ReadAllText(state).Contains("OkCount=5", StringComparison.Ordinal) && File.ReadAllText(outages) == "old outages");
+
+        // Taken with the outage log switched off.
+        File.Delete(outages);
+        var without = Take(BackupKind.Manual, day.AddHours(1));
+        Put(outages, "newer"); Put(outages + ".bak", "newer");
+        BoardBackup.Restore(board, BoardBackup.Open(without));
+        Check("backup: a file it does not have is not left from another day", !File.Exists(outages) && !File.Exists(outages + ".bak"));
+
+        // Refused before anything is touched.
+        var bad = Path.Combine(kept, "2026-12-02 080000.zip");
+        Put(bad, "not a zip");
+        static bool Refuses(Action act) { try { act(); return false; } catch (IOException) { return true; } }
+        var asItWas = File.ReadAllText(board);
+        Check("backup: a damaged one is refused", Refuses(() => BoardBackup.Restore(board, BoardBackup.Open(bad))) && File.ReadAllText(board) == asItWas);
+        Check("backup: and listed as unreadable", BoardBackup.List(board).Single(b => b.Path == bad).Targets is null);
+        File.Delete(bad);
+
+        // Fails half way: the second file cannot be written, because a folder has its temporary name.
+        Put(board, "[Settings]\n[Target:mine]\n"); Put(state, "mine");
+        Directory.CreateDirectory(state + ".tmp");
+        var failed = false;
+        try { BoardBackup.Restore(board, BoardBackup.Open(first)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed = true; }
+        Check("backup: a restore that fails half way is undone", failed
+            && File.ReadAllText(board).Contains("mine", StringComparison.Ordinal) && File.ReadAllText(state) == "mine");
+        Directory.Delete(state + ".tmp");
+
+        // Tidying up, without touching what is not ours.
+        var own = Path.Combine(kept, "2020-01-01 my own copy.zip");
+        Put(own, "mine");
+        for (var i = 1; i <= 20; i++) Take(BackupKind.Daily, day.AddDays(i));
+        for (var i = 1; i <= 8; i++) Take(BackupKind.BeforeRestore, day.AddDays(20).AddMinutes(i));
+        var list = BoardBackup.List(board);
+        Check("backup: fourteen days are kept", list.Count(b => b.Kind == BackupKind.Daily) == 14
+            && list.Where(b => b.Kind == BackupKind.Daily).Min(b => b.Taken) == day.AddDays(7));
+        Check("backup: other kinds do not push out a day", list.Count(b => b.Kind == BackupKind.BeforeRestore) == 5
+            && list.Any(b => b.Kind == BackupKind.Manual));
+        var oldest = list.Last(b => b.Kind == BackupKind.BeforeRestore);
+        var opened = BoardBackup.Open(oldest.Path);
+        Take(BackupKind.BeforeRestore, day.AddDays(20).AddMinutes(8).AddSeconds(1));
+        Put(board, "[Settings]\n");
+        BoardBackup.Restore(board, opened);
+        Check("backup: one tidied away by the safety copy can still be restored",
+            !File.Exists(oldest.Path) && File.ReadAllText(board).Contains("mine", StringComparison.Ordinal));
+        Check("backup: newest first", list[0].Taken == day.AddDays(20).AddMinutes(8));
+        Check("backup: a file somebody else put there is left alone", File.Exists(own) && list.All(b => b.Path != own));
+        Check("backup: nothing half written is left", Directory.GetFiles(kept, "*.tmp").Length == 0);
+
+        File.Delete(board);
+        Check("backup: a missing board is not backed up as an empty one", Refuses(() => Take(BackupKind.Daily, day.AddDays(30))));
     }
 
     private static void Check(string name, bool ok)

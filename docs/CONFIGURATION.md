@@ -25,6 +25,7 @@ A **board** is one `.ini` plus sidecars that share its name and sit in the same 
 | `<board>.alerts.csv` | the app | webhook and email alerts: unsent ones, and the last 500 finished |
 | `<LogPath>` (default `pingboard-events.csv`) | the app | every up/down/degraded transition |
 | `<LogPath>.traces.txt` | the app | the traceroute taken when a target went down |
+| `<board>.backups\` | the app, once a day | one zip a day of the three files above that hold the board, its state and its outages: 14 days, plus the last 5 made by hand and the last 5 made before a restore. Files with other names are left alone |
 | `*.bak`, `*.tmp` | the app | safety copy of the previous save / an interrupted save |
 
 A relative `LogPath` resolves **next to the `.ini`**, not next to the program, so a board moved

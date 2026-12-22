@@ -76,6 +76,12 @@ separately. Nothing in that list is stubbed.
   unsent. In the real app on a Windows 11 VM (UI Automation), against a local webhook: sent by the
   button, and by itself at the chosen hour. **Not checked:** through a real mail server, or over a
   real week.
+- **Backups** (after 1.17). By self-test: once a day, what is kept, files of other names left alone, a
+  damaged one refused, a restore that fails half way undone, and one tidied away by the safety copy.
+  In the real app on a Windows 11 VM (UI Automation): the daily copy was made a minute after start,
+  three hosts were removed and came back with their statistics, and the outages open in the backup
+  were ended at its time. **Not checked:** two weeks of real daily copies, a restore over a board that
+  would not load, and a folder that cannot be written to.
 - **The notification choices** (1.14): each transition maps to one event, a superseded degraded
   episode is never announced, the `NotifyEvents` INI form round-trips (including `None`) and
   ignores unknown names, a board saved before 1.14 loads with the choices its old switches made,

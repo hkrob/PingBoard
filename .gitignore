@@ -15,6 +15,7 @@ pingboard-events.csv*
 crash.log
 *.outages.csv
 *.alerts.csv
+*.backups/
 *.traces.txt
 
 # A dev config dropped at the repo root for local testing. Real boards belong in

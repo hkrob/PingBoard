@@ -34,6 +34,7 @@ together.
 | `<board>.outages.csv` | the outage log | to keep outage history |
 | `<board>.alerts.csv` | sent and unsent alerts | to keep alert history |
 | `pingboard-events.csv`, `pingboard-events.csv.traces.txt` | transition log and failure traces | optional |
+| `config.backups\` | daily backups of the board | optional |
 | `*.bak`, `*.tmp` | safety copies of the last save | leave behind |
 
 The event log's name comes from `LogPath` under `[Settings]`; a relative path resolves next to the
@@ -127,11 +128,11 @@ Verify the checkout before changing anything:
 
 ```bash
 dotnet build PingBoard.slnx -c Release                                   # expect 0 warnings
-dotnet run --project src/PingBoard.Harness -c Release -- --selftest      # expect 702 passed
+dotnet run --project src/PingBoard.Harness -c Release -- --selftest      # expect 717 passed
 ```
 
 Runtime files are kept out of git on purpose — `.gitignore` covers `*.state.ini`,
-`*.outages.csv`, `*.alerts.csv`, `pingboard-events.csv*` and a `/config.ini` at the repo root. A real board belongs
+`*.outages.csv`, `*.alerts.csv`, `*.backups/`, `pingboard-events.csv*` and a `/config.ini` at the repo root. A real board belongs
 in `%AppData%\PingBoard` or wherever you keep it, never in source control.
 
 The project pins `win-x64`. An ARM64 machine runs that build under emulation; a native build needs

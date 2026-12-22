@@ -541,6 +541,9 @@ public static class ConfigStore
     /// <summary>Where a board keeps its unsent alerts and the history of sent ones.</summary>
     public static string AlertPathFor(string configPath) => SidecarFor(configPath, ".alerts.csv");
 
+    /// <summary>Where a board's backups are kept: <c>config.ini</c> → <c>config.backups\</c>.</summary>
+    public static string BackupFolderFor(string configPath) => SidecarFor(configPath, ".backups");
+
     private static string SidecarFor(string configPath, string suffix)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? ".";

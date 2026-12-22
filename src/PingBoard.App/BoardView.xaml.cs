@@ -516,6 +516,23 @@ public sealed partial class BoardView : UserControl
         }
     }
 
+    private async void OnBackups(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (await BackupsDialog.ShowAsync(XamlRoot, Vm) is not { } backup) return;
+
+            await Vm.RestoreBackupAsync(backup);
+            UpdateSortIndicator();
+            Vm.ShowBanner($"Restored the board of {BackupsDialog.When(backup)}. The board as it was before is in Backups.");
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            Vm.ShowBanner($"Could not restore the backup — {ex.Message}");
+        }
+    }
+
     private async void OnOpenLogFolder(object sender, RoutedEventArgs e)
     {
         try

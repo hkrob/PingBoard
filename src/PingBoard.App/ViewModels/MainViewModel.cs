@@ -100,6 +100,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             SendSummaryIfDue();
             SaveCountersIfDirty();
+            BackUpIfDue();
         };
     }
 
@@ -277,9 +278,11 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// A board whose alert history comes along, for Save as. Copied once the old engine has stopped:
     /// before that an alert could still be sent, and would be sent again from the copy.
     /// </param>
-    public async Task LoadAsync(string configPath, string? alertsFrom = null)
+    /// <param name="whileStopped">Runs once nothing is writing to the board's files any more.</param>
+    public async Task LoadAsync(string configPath, string? alertsFrom = null, Action? whileStopped = null)
     {
         await StopEngineAsync().ConfigureAwait(true);
+        whileStopped?.Invoke();
 
         if (alertsFrom is not null)
         {
@@ -1412,6 +1415,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         var now = DateTimeOffset.Now;
 
+        // From a backup: how those ended is not known, only that they were running when it was made.
+        // Resumed, the first reply would announce a recovery "after five days".
+        if (_restoredFrom is { } taken)
+        {
+            _restoredFrom = null;
+            foreach (var open in Journal.OpenOutages()) CloseOutagesFor(open.TargetName, taken);
+        }
+
         foreach (var open in Journal.OpenOutages())
         {
             var target = Rows.FirstOrDefault(r => string.Equals(
@@ -1426,13 +1437,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// Ends any outage still open for a target the board is about to stop watching, in memory and
     /// in the outage file — see <see cref="TransitionJournal.CloseOpen"/>.
     /// </summary>
-    private void CloseOutagesFor(string targetName)
+    private void CloseOutagesFor(string targetName, DateTimeOffset? endedAt = null)
     {
         _alerts?.Forget(targetName);
 
         lock (_recordGate)
         {
-            var closing = Journal.CloseOpen(targetName, DateTimeOffset.Now);
+            var closing = Journal.CloseOpen(targetName, endedAt ?? DateTimeOffset.Now);
             if (_outages is not null)
                 foreach (var transition in closing) _outages.Append(transition);
         }
@@ -1724,6 +1735,87 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             ShowBanner($"Could not save counters — {ex.Message}");
         }
+    }
+
+    // ---------------------------------------------------------------- backups
+
+    /// <summary>When the backup being loaded was made. Null at any other time.</summary>
+    private DateTimeOffset? _restoredFrom;
+
+    /// <summary>The board and day last found to have a backup, so the folder is not read every minute.</summary>
+    private (string Path, DateTime Day) _backedUp;
+    private DateTime _nextBackupTry;
+
+    public IReadOnlyList<BackupInfo> Backups() => BoardBackup.List(ConfigPath);
+
+    public async Task BackUpNowAsync()
+    {
+        if (_loadFailed) throw new IOException("the board has not been loaded.");
+        SaveCounters();
+        var (path, files) = (ConfigPath, BoardBackup.Read(ConfigPath));
+        await Task.Run(() => BoardBackup.Write(path, files, BackupKind.Manual, DateTime.Now));
+    }
+
+    /// <summary>The daily copy: once a day, a minute or so after the first chance.</summary>
+    private async void BackUpIfDue()
+    {
+        var now = DateTime.Now;
+        if (_loadFailed || ConfigPath.Length == 0 || now < _nextBackupTry || _backedUp == (ConfigPath, now.Date)) return;
+
+        var path = ConfigPath;
+        _nextBackupTry = now.AddMinutes(5);      // also keeps a slow one from being started twice
+
+        try
+        {
+            if (BoardBackup.IsDue(path, now))
+            {
+                var files = BoardBackup.Read(path);
+                await Task.Run(() => BoardBackup.Write(path, files, BackupKind.Daily, now));
+            }
+
+            _backedUp = (path, now.Date);
+            _nextBackupTry = default;
+        }
+        catch (Exception ex)
+        {
+            // Every few hours: a folder that cannot be written to is worth knowing about, not nagging.
+            _nextBackupTry = now.AddHours(6);
+            if (ex is not (IOException or UnauthorizedAccessException)) CrashLog.Write(ex);
+            ShowBanner($"Could not make today's backup — {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Replaces the board with a backup of it, after making one of the board as it is. Throws, with
+    /// the board as it was, when either cannot be done.
+    /// </summary>
+    public async Task RestoreBackupAsync(BackupInfo backup)
+    {
+        var contents = BoardBackup.Open(backup.Path);
+
+        // One that would not load is copied too, whatever is in it. One that is gone cannot be.
+        SaveCounters();
+        if (File.Exists(ConfigPath))
+            BoardBackup.Write(ConfigPath, BoardBackup.Read(ConfigPath), BackupKind.BeforeRestore, DateTime.Now);
+
+        var summarySent = _summarySent;
+        Exception? failure = null;
+
+        await LoadAsync(ConfigPath, whileStopped: () =>
+        {
+            try
+            {
+                BoardBackup.Restore(ConfigPath, contents);
+                _restoredFrom = new DateTimeOffset(backup.Taken);
+            }
+            catch (Exception ex) { failure = ex; }      // and the board as it was is loaded again
+        });
+
+        // Not the backup's: this week's summary would be sent a second time.
+        if (summarySent is not null) _summarySent = summarySent;
+
+        if (failure is not null) throw new IOException(failure.Message, failure);
+        SaveCounters();
     }
 
     /// <summary>

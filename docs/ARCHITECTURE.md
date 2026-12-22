@@ -81,6 +81,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `ProtectedValue.cs` | DPAPI wrapper for the two stored secrets |
 | Config | `Settings.cs` | Global defaults + `Validate()` clamps |
 | | `ConfigStore.cs` | `ConfigStore` (the `.ini`) and `StateStore` (the `.state.ini` sidecar) |
+| | `BoardBackup.cs` | Daily zip copies of a board, and putting one back |
 | | `IniFile.cs` | Hand-rolled INI parser/writer; `SaveAtomic` and `LoadResilient` |
 | | `TabConfig.cs`, `SiteConfig.cs` | Tab and site records |
 | Other | `HostCatalog.cs` | The "Add well-known hosts" lists |
@@ -109,7 +110,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `Controls/BoardPalette.cs`, `Controls/BrushKeyConverter.cs` | Resolve a status *key* to a brush at bind time, so theme switches recolour live |
 | Theme | `Theme/Board.xaml`, `MatrixTheme.cs` | Light/dark/high-contrast status colours; the green-phosphor override |
 | Dialogs | `TargetDialog`, `SettingsDialog` (XAML) | The two large forms |
-| | `AddHostsDialog`, `AlertHistoryDialog`, `BehindDialog`, `ArrangeColumnsDialog`, `ExportDialog`, `OutageLogDialog`, `NewTabDialog`, `RenameTabDialog`, `TagFilterDialog`, `SiteFilterDialog`, `AboutDialog` | Smaller dialogs, built in code |
+| | `AddHostsDialog`, `AlertHistoryDialog`, `BackupsDialog`, `BehindDialog`, `ArrangeColumnsDialog`, `ExportDialog`, `OutageLogDialog`, `NewTabDialog`, `RenameTabDialog`, `TagFilterDialog`, `SiteFilterDialog`, `AboutDialog` | Smaller dialogs, built in code |
 
 ### `src/PingBoard.Harness` — headless driver and tests
 
