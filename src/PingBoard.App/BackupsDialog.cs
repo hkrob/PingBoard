@@ -17,11 +17,12 @@ public static class BackupsDialog
     {
         var note = new TextBlock
         {
-            Text = $"PingBoard copies this board, its statistics and its outage log once a day and keeps the last {BoardBackup.KeepDaily} days.",
+            Text = $"PingBoard copies this board, its statistics and its outage log once a day. It keeps the {BoardBackup.KeepDaily} newest daily copies, "
+                + $"and the {BoardBackup.KeepOther} newest each of those made by you and before a restore.",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.75, Margin = new Thickness(2, 0, 0, 8),
         };
-        var list = new ListView { SelectionMode = ListViewSelectionMode.Single, Height = 300, MinWidth = 480 };
-        var info = new InfoBar { IsClosable = false, IsOpen = false, Margin = new Thickness(0, 10, 0, 0) };
+        var list = new ListView { SelectionMode = ListViewSelectionMode.Single, Height = 250, MinWidth = 480 };
+        var info = new InfoBar { IsClosable = false, IsOpen = false, VerticalAlignment = VerticalAlignment.Top };
         var backUp = new Button { Content = "Back up now", MinWidth = 110 };
         var folder = new Button { Content = "Open folder", MinWidth = 110 };
 
@@ -32,7 +33,11 @@ public static class BackupsDialog
         var body = new StackPanel();
         body.Children.Add(note);
         body.Children.Add(list);
-        body.Children.Add(info);
+
+        // A fixed space, or the buttons would move as the message came and went.
+        var space = new Grid { Height = 100, Margin = new Thickness(0, 10, 0, 0) };
+        space.Children.Add(info);
+        body.Children.Add(space);
         body.Children.Add(buttons);
 
         var dialog = new ContentDialog
@@ -57,6 +62,7 @@ public static class BackupsDialog
 
         // Asked in place: WinUI allows one ContentDialog at a time, so a second to confirm would throw.
         BackupInfo? armed = null;
+        long armedAt = 0;
 
         BackupInfo? Selected() => (list.SelectedItem as ListViewItem)?.Tag as BackupInfo;
 
@@ -65,20 +71,27 @@ public static class BackupsDialog
             armed = null;
             info.IsOpen = false;
             dialog.PrimaryButtonText = "Restore";
+            dialog.CloseButtonText = "Close";
             dialog.IsPrimaryButtonEnabled = Selected() is { Targets: not null };
         };
 
         dialog.PrimaryButtonClick += (_, args) =>
         {
             if (Selected() is not { } backup) { args.Cancel = true; return; }
-            if (armed == backup) return;
+            if (armed == backup)
+            {
+                // The second half of a double-click has not read the question.
+                args.Cancel = Environment.TickCount64 - armedAt < 700;
+                return;
+            }
 
             args.Cancel = true;
-            armed = backup;
-            dialog.PrimaryButtonText = "Restore this one";
+            (armed, armedAt) = (backup, Environment.TickCount64);
+            dialog.PrimaryButtonText = "Replace board";
+            dialog.CloseButtonText = "Cancel";
             Say(InfoBarSeverity.Warning,
-                $"This puts back the hosts, settings, statistics and outage log of {When(backup)}. "
-                + "The board as it is now is backed up first, so you can return to it.");
+                $"Replace the current board with the {Describe(backup)}? Its targets, settings, statistics and outage log are put back. "
+                + "The board as it is now is backed up first.");
         };
 
         backUp.Click += async (_, _) =>
@@ -107,7 +120,18 @@ public static class BackupsDialog
         return await dialog.ShowAsync() == ContentDialogResult.Primary ? armed : null;
     }
 
-    public static string When(BackupInfo backup) => backup.Taken.ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture);
+    /// <summary>Enough to tell two copies of the same minute apart.</summary>
+    public static string Describe(BackupInfo backup) => backup.Kind switch
+    {
+        BackupKind.Manual => "backup made by you",
+        BackupKind.BeforeRestore => "backup made before a restore",
+        _ => "daily backup",
+    } + $" of {When(backup)} ({Targets(backup)})";
+
+    private static string When(BackupInfo backup) => backup.Taken.ToString("ddd d MMM yyyy HH:mm", CultureInfo.CurrentCulture);
+
+    private static string Targets(BackupInfo backup) =>
+        backup.Targets switch { null => "Damaged", 1 => "1 target", { } n => $"{n} targets" };
 
     private static ListViewItem Row(BackupInfo backup)
     {
@@ -121,9 +145,8 @@ public static class BackupsDialog
             BackupKind.BeforeRestore => "Before a restore",
             _ => "Daily",
         };
-        var targets = backup.Targets switch { null => "Damaged", 1 => "1 target", { } n => $"{n} targets" };
 
-        string[] cells = [When(backup), kind, targets];
+        string[] cells = [When(backup), kind, Targets(backup)];
         for (var i = 0; i < cells.Length; i++)
         {
             var text = new TextBlock { Text = cells[i], Opacity = i == 0 ? 1 : 0.75 };

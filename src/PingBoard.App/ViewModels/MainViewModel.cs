@@ -1155,11 +1155,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         foreach (var row in Rows) row.RefreshStatusBrush();
     }
 
-    public void ShowBanner(string text)
+    public void ShowBanner(string text) => ShowBanner(text, InfoBarSeverity.Warning);
+
+    public void ShowBanner(string text, InfoBarSeverity severity)
     {
         // Nothing else matters as much as a board that is not being monitored.
         if (_loadFailed) return;
 
+        BannerSeverity = severity;
         BannerText = text;
         BannerVisible = true;
     }

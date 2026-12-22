@@ -547,7 +547,7 @@ is not.
 ### Backups
 
 Once a day PingBoard copies the board, its statistics and its outage log into one zip file, in a
-folder beside the board (`config.backups`), and keeps the last 14 days it ran. ⋯ → **Backups…**
+folder beside the board (`config.backups`), and keeps the 14 newest. ⋯ → **Backups…**
 lists them; pick one and press **Restore** to go back to it. **Back up now** makes an extra one,
 which is worth doing before a big change.
 

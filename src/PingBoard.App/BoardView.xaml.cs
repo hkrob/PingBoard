@@ -524,7 +524,8 @@ public sealed partial class BoardView : UserControl
 
             await Vm.RestoreBackupAsync(backup);
             UpdateSortIndicator();
-            Vm.ShowBanner($"Restored the board of {BackupsDialog.When(backup)}. The board as it was before is in Backups.");
+            Vm.ShowBanner($"Restored the {BackupsDialog.Describe(backup)}. The board as it was before is in Backups.",
+                InfoBarSeverity.Success);
         }
         catch (Exception ex)
         {
