@@ -14,6 +14,7 @@ installer/output/
 pingboard-events.csv*
 crash.log
 *.outages.csv
+*.alerts.csv
 *.traces.txt
 
 # A dev config dropped at the repo root for local testing. Real boards belong in

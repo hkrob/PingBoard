@@ -265,9 +265,19 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     // ---------------------------------------------------------------- lifecycle
 
-    public async Task LoadAsync(string configPath)
+    /// <param name="alertsFrom">
+    /// A board whose alert history comes along, for Save as. Copied once the old engine has stopped:
+    /// before that an alert could still be sent, and would be sent again from the copy.
+    /// </param>
+    public async Task LoadAsync(string configPath, string? alertsFrom = null)
     {
         await StopEngineAsync().ConfigureAwait(true);
+
+        if (alertsFrom is not null)
+        {
+            try { File.Copy(ConfigStore.AlertPathFor(alertsFrom), ConfigStore.AlertPathFor(configPath), overwrite: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* none kept, or not worth failing for */ }
+        }
 
         ConfigPath = configPath;
 
@@ -342,7 +352,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         // Constructed unconditionally, even with every sink disabled: Enqueue is a cheap early
         // return in that case, and having the dispatcher already there means enabling a sink from
         // the settings dialog takes effect immediately instead of at the next config reload.
-        _alerts = new AlertDispatcher(_alertSettings ?? new AlertSettings());
+        _alerts = new AlertDispatcher(
+            _alertSettings ?? new AlertSettings(),
+            _loadFailed ? null : ConfigStore.AlertPathFor(ConfigPath));
 
         // Before the scheduler starts: tab state decides which targets are probed at all, and the
         // restored latches must be in place before the first result can be recorded — otherwise a
@@ -455,7 +467,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         // An alert sink that fails quietly is the worst state this app can be in: the board looks
         // healthy, and the user believes they will be told when it is not.
-        var alertProblem = _alerts?.Health() is { Ok: false, Error: { } error }
+        var alertProblem = _alerts?.Outbox.Problem() is { } error
             ? " · ⚠ " + (error.Length > 60 ? error[..60] + "…" : error)
             : "";
 
@@ -625,8 +637,16 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     private void OnSuspendChanged(bool suspended, string reason) =>
         _dispatcher.TryEnqueue(() =>
         {
-            if (suspended) ShowBanner($"Probing paused — {reason}. Counters are frozen.");
-            else HideBanner();
+            if (suspended)
+            {
+                ShowBanner($"Probing paused — {reason}. Counters are frozen.");
+                return;
+            }
+
+            HideBanner();
+
+            // The network is back, or the machine woke: what could not be sent probably can be now.
+            _alerts?.Outbox.RetryNow();
         });
 
     /// <summary>
@@ -1530,6 +1550,20 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     public Task<string?> SendTestAlertAsync(AlertSettings alerts, CancellationToken ct) =>
         _alerts?.SendTestAsync(alerts, ct) ?? Task.FromResult<string?>("the engine is not running");
 
+    /// <summary>Every webhook and email alert on record, newest first.</summary>
+    public IReadOnlyList<AlertRecord> AlertHistory() => _alerts?.Outbox.Snapshot() ?? [];
+
+    /// <summary>Changes whenever <see cref="AlertHistory"/> does.</summary>
+    public int AlertHistoryVersion => _alerts?.Outbox.Version ?? 0;
+
+    public DateTimeOffset? NextAlertTry(AlertChannel channel) => _alerts?.Outbox.NextTry(channel);
+
+    public bool AnyAlertSink => _alertSettings?.AnyEnabled == true;
+
+    public void RetryAlerts() => _alerts?.Outbox.RetryNow(failedToo: true);
+
+    public void ClearAlertHistory() => _alerts?.Outbox.ClearFinished();
+
     // ---------------------------------------------------------------- persistence
 
     public void SaveConfig()
@@ -1570,7 +1604,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             new OutageStore(ConfigStore.OutagePathFor(path)).Rewrite(Journal.SnapshotForPersist());
 
         SaveCounters();
-        await LoadAsync(path);
+
+        var from = Path.GetFullPath(ConfigPath);
+        await LoadAsync(path, string.Equals(from, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase) ? null : from);
     }
 
     private void SaveCountersIfDirty()

@@ -123,6 +123,17 @@ public readonly record struct AlertPayload(
     int Threshold,
     string Host)
 {
+    /// <summary>Delivered well after the event, so the message has to say when that was.</summary>
+    public bool Late { get; init; }
+
+    /// <summary>The event this one brings to an end, or null when it is not an ending.</summary>
+    public string? Ends => Event switch
+    {
+        "recovered" => "down",
+        "degraded_cleared" => "degraded",
+        _ => null,
+    };
+
     public static AlertPayload From(in StateTransition t, string address) => new(
         Target: t.TargetName,
         Address: address,
@@ -156,7 +167,11 @@ public readonly record struct AlertPayload(
     private string Where => Address.Length == 0 ? Target : $"{Target} ({Address})";
 
     /// <summary>One-line summary, used as the mail subject and as the webhook's <c>text</c> field.</summary>
-    public string Summary() => Event switch
+    public string Summary() => Late
+        ? $"{Headline()} (sent late: this was at {When.ToString("HH:mm 'on' d MMM", CultureInfo.InvariantCulture)})"
+        : Headline();
+
+    private string Headline() => Event switch
     {
         "down" => $"{Host}: {Where} is DOWN — {Status} after {Threshold} consecutive failures",
 

@@ -1,12 +1,7 @@
 using System.Net.Mail;
 using System.Text;
-using System.Threading.Channels;
 
 namespace PingBoard.Core;
-
-/// <summary>Outcome of the most recent delivery attempt, for the settings dialog to display.</summary>
-/// <param name="Ok">False when the last attempt failed. Null <see cref="Error"/> means none attempted yet.</param>
-public readonly record struct AlertHealth(bool Ok, string? Error, DateTimeOffset? LastAttempt, long Sent, long Dropped);
 
 /// <summary>
 /// Delivers transition alerts to the configured sinks, off the probe path.
@@ -15,26 +10,16 @@ public readonly record struct AlertHealth(bool Ok, string? Error, DateTimeOffset
 /// monitoring.</b> An SMTP server that stops answering blocks for the full TCP timeout, and a
 /// webhook pointed at a host that is itself down blocks for longer. Sending inline from the
 /// transition callback would put that latency on the scheduler's thread — so an outage on the
-/// alerting path would degrade the very thing raising the alerts. Transitions are therefore
-/// queued and drained by a single background worker.
-/// </para>
-/// <para>
-/// The queue is bounded and drops the <em>oldest</em> entry when full. A hundred queued alerts
-/// during a total network outage are not a hundred things you need to read; the newest state is
-/// what matters, and unbounded queueing here would reintroduce the growing-list leak that the
-/// ring buffers exist to avoid.
+/// alerting path would degrade the very thing raising the alerts. This class decides what is worth
+/// sending and knows how to send it; <see cref="AlertOutbox"/> does the sending, on its own
+/// workers, and tries again when it fails.
 /// </para>
 /// </summary>
 public sealed class AlertDispatcher : IAsyncDisposable
 {
-    /// <summary>Deep enough to absorb a board-wide outage, shallow enough to stay bounded.</summary>
-    private const int QueueCapacity = 256;
-
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
-    private readonly Channel<AlertPayload> _queue;
-    private readonly CancellationTokenSource _cts = new();
-    private readonly Task _pump;
+    private readonly AlertOutbox _outbox;
     private readonly Lock _gate = new();
 
     /// <summary>
@@ -56,35 +41,27 @@ public sealed class AlertDispatcher : IAsyncDisposable
     private readonly Timer _heldTimer;
 
     private volatile AlertSettings _settings;
-    private volatile string? _lastError;
-    private DateTimeOffset? _lastAttempt;
-    private long _sent;
-    private long _dropped;
 
-    public AlertDispatcher(AlertSettings settings)
+    /// <param name="historyPath">Keeps unsent alerts and the history across restarts; null for memory only.</param>
+    /// <param name="retryDelays">The wait after each failure in a row. For tests.</param>
+    public AlertDispatcher(AlertSettings settings, string? historyPath = null, TimeSpan[]? retryDelays = null)
     {
         _settings = settings;
-
-        _queue = Channel.CreateBounded<AlertPayload>(new BoundedChannelOptions(QueueCapacity)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-        });
-
         _heldTimer = new Timer(_ => ReleaseHeld(all: false));
-        _pump = Task.Run(() => PumpAsync(_cts.Token));
+        _outbox = new AlertOutbox(historyPath, SendAsync, IsEnabled, retryDelays);
     }
+
+    /// <summary>What has been sent, what is waiting, and what was given up on.</summary>
+    public AlertOutbox Outbox => _outbox;
+
+    private bool IsEnabled(AlertChannel channel) =>
+        channel == AlertChannel.Webhook ? _settings.WebhookEnabled : _settings.EmailEnabled;
 
     public void ApplySettings(AlertSettings settings)
     {
-        lock (_gate)
-        {
-            _settings = settings;
+        lock (_gate) _settings = settings;
 
-            // The old error described the old settings; left alone, the status bar went on warning
-            // about a sink that had since been corrected until the next alert happened to go out.
-            _lastError = null;
-        }
+        _outbox.SettingsChanged();
 
         // A shorter window may make something due now.
         ReleaseHeld(all: false);
@@ -98,7 +75,9 @@ public sealed class AlertDispatcher : IAsyncDisposable
     {
         lock (_gate)
             foreach (var kind in Enum.GetValues<TransitionKind>())
-                if (_held.Remove(KeyOf(target, kind))) _dropped++;
+                _held.Remove(KeyOf(target, kind));
+
+        _outbox.Forget(target);
     }
 
     /// <summary>Carries a held alert, and the window it waits for, to a renamed target.</summary>
@@ -114,15 +93,11 @@ public sealed class AlertDispatcher : IAsyncDisposable
                     _held[renamed] = (held.Transition with { TargetName = to }, held.Address);
             }
         }
+
+        _outbox.Rename(from, to);
     }
 
     private static string KeyOf(string target, TransitionKind kind) => $"{(int)kind}:{target}";
-
-    public AlertHealth Health()
-    {
-        lock (_gate)
-            return new AlertHealth(_lastError is null, _lastError, _lastAttempt, _sent, _dropped);
-    }
 
     /// <summary>
     /// Queues a transition for delivery. Returns immediately and never throws — the caller is the
@@ -136,11 +111,7 @@ public sealed class AlertDispatcher : IAsyncDisposable
         {
             lock (_gate)
             {
-                if (_held.Remove(KeyOf(transition.TargetName, transition.Kind)))
-                {
-                    _dropped += 2;
-                    return;
-                }
+                if (_held.Remove(KeyOf(transition.TargetName, transition.Kind))) return;
             }
         }
 
@@ -153,15 +124,7 @@ public sealed class AlertDispatcher : IAsyncDisposable
 
         if (HoldIfWithinCooldown(transition, address, settings)) return;
 
-        Queue(transition, address);
-    }
-
-    private void Queue(in StateTransition transition, string address)
-    {
-        if (!_queue.Writer.TryWrite(AlertPayload.From(transition, address)))
-        {
-            lock (_gate) _dropped++;
-        }
+        _outbox.Add(AlertPayload.From(transition, address));
     }
 
     /// <summary>
@@ -210,12 +173,11 @@ public sealed class AlertDispatcher : IAsyncDisposable
                 // Asked again, because the settings may have changed while it waited.
                 if (!settings.AnyEnabled || !NotifyPolicy.Allows(settings.Events, held.Transition))
                 {
-                    _dropped++;
                     continue;
                 }
 
                 _lastSentTick[key] = now;
-                Queue(held.Transition, held.Address);
+                _outbox.Add(AlertPayload.From(held.Transition, held.Address));
             }
 
             ScheduleHeldLocked();
@@ -232,40 +194,18 @@ public sealed class AlertDispatcher : IAsyncDisposable
         catch (ObjectDisposedException) { /* shutting down: DisposeAsync has released them already */ }
     }
 
-    private async Task PumpAsync(CancellationToken ct)
+    private Task<SendResult> SendAsync(AlertChannel channel, AlertPayload payload, CancellationToken ct)
     {
-        try
-        {
-            await foreach (var payload in _queue.Reader.ReadAllAsync(ct).ConfigureAwait(false))
-                await DeliverAsync(payload, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // Normal shutdown.
-        }
+        payload = payload with { Late = DateTimeOffset.Now - payload.When > LateAfter };
+        return channel == AlertChannel.Webhook
+            ? PostWebhookAsync(payload, _settings, ct)
+            : SendMailAsync(payload, _settings, ct);
     }
 
-    private async Task DeliverAsync(AlertPayload payload, CancellationToken ct)
-    {
-        var settings = _settings;
-        string? error = null;
+    /// <summary>Past this an alert says when it happened, or it reads as news of this minute.</summary>
+    private static readonly TimeSpan LateAfter = TimeSpan.FromMinutes(2);
 
-        if (settings.WebhookEnabled)
-            error = await PostWebhookAsync(payload, settings, ct).ConfigureAwait(false);
-
-        if (settings.EmailEnabled)
-            error = await SendMailAsync(payload, settings, ct).ConfigureAwait(false) ?? error;
-
-        lock (_gate)
-        {
-            _lastAttempt = DateTimeOffset.Now;
-            _lastError = error;
-            if (error is null) _sent++;
-        }
-    }
-
-    /// <returns>Null on success, otherwise a short message for the settings dialog.</returns>
-    private static async Task<string?> PostWebhookAsync(AlertPayload payload, AlertSettings settings, CancellationToken ct)
+    private static async Task<SendResult> PostWebhookAsync(AlertPayload payload, AlertSettings settings, CancellationToken ct)
     {
         try
         {
@@ -283,26 +223,29 @@ public sealed class AlertDispatcher : IAsyncDisposable
 
             using var response = await Http.SendAsync(request, timeout.Token).ConfigureAwait(false);
 
-            return response.IsSuccessStatusCode
-                ? null
-                : $"webhook returned {(int)response.StatusCode} {response.ReasonPhrase}";
+            if (response.IsSuccessStatusCode) return default;
+
+            // A 4xx is the server refusing this request, which will be the same request next time.
+            // The exceptions are "too slow" and "too many", which ask for exactly a later try.
+            var code = (int)response.StatusCode;
+            return new SendResult($"webhook returned {code} {response.ReasonPhrase}",
+                Permanent: code is >= 400 and < 500 and not (408 or 425 or 429));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return null;   // shutting down; not a delivery failure worth reporting
+            return new SendResult($"webhook timed out after {settings.TimeoutMs} ms", Unreachable: true);
         }
-        catch (OperationCanceledException)
+        catch (HttpRequestException ex)
         {
-            return $"webhook timed out after {settings.TimeoutMs} ms";
+            return new SendResult("webhook failed: " + ex.Message, Unreachable: true);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or UriFormatException)
+        catch (Exception ex) when (ex is InvalidOperationException or UriFormatException)
         {
-            return "webhook failed: " + ex.Message;
+            return new SendResult("webhook failed: " + ex.Message, Permanent: true);
         }
     }
 
-    /// <returns>Null on success, otherwise a short message for the settings dialog.</returns>
-    private static async Task<string?> SendMailAsync(AlertPayload payload, AlertSettings settings, CancellationToken ct)
+    private static async Task<SendResult> SendMailAsync(AlertPayload payload, AlertSettings settings, CancellationToken ct)
     {
         try
         {
@@ -328,18 +271,32 @@ public sealed class AlertDispatcher : IAsyncDisposable
             };
 
             await client.SendMailAsync(message, ct).ConfigureAwait(false);
-            return null;
+            return default;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (SmtpException ex)
         {
-            return null;
+            // 5xx is the server's final answer (no such mailbox, not signed in). Anything else is
+            // busy, or never answered.
+            var code = (int)ex.StatusCode;
+            return new SendResult("email failed: " + Innermost(ex),
+                Permanent: code is >= 500 and < 600, Unreachable: code < 0);
         }
-        catch (Exception ex) when (ex is SmtpException or InvalidOperationException
-                                     or System.Net.Sockets.SocketException or FormatException
-                                     or ObjectDisposedException or OperationCanceledException)
+        catch (Exception ex) when (ex is FormatException or InvalidOperationException and not ObjectDisposedException)
         {
-            return "email failed: " + ex.Message;
+            return new SendResult("email failed: " + ex.Message, Permanent: true);
         }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or ObjectDisposedException
+                                      || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            return new SendResult("email failed: " + ex.Message, Unreachable: true);
+        }
+    }
+
+    /// <summary>"Failure sending mail." on its own says nothing; what caused it is one level down.</summary>
+    private static string Innermost(Exception ex)
+    {
+        while (ex.InnerException is { } inner) ex = inner;
+        return ex.Message;
     }
 
     /// <summary>
@@ -359,8 +316,8 @@ public sealed class AlertDispatcher : IAsyncDisposable
             Host: Environment.MachineName);
 
         string? error = null;
-        if (settings.WebhookEnabled) error = await PostWebhookAsync(payload, settings, ct).ConfigureAwait(false);
-        if (settings.EmailEnabled) error = await SendMailAsync(payload, settings, ct).ConfigureAwait(false) ?? error;
+        if (settings.WebhookEnabled) error = (await PostWebhookAsync(payload, settings, ct).ConfigureAwait(false)).Error;
+        if (settings.EmailEnabled) error = (await SendMailAsync(payload, settings, ct).ConfigureAwait(false)).Error ?? error;
         if (!settings.AnyEnabled) error = "no alert sink is enabled";
 
         return error;
@@ -373,15 +330,6 @@ public sealed class AlertDispatcher : IAsyncDisposable
         await _heldTimer.DisposeAsync().ConfigureAwait(false);
         ReleaseHeld(all: true);
 
-        _queue.Writer.TryComplete();
-
-        // Give whatever is already queued a brief chance to go out. An alert that says the link
-        // just dropped is worth a moment on shutdown; it is not worth hanging the app.
-        try { await _pump.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
-        catch (TimeoutException) { /* fall through to cancellation */ }
-        catch (OperationCanceledException) { /* expected */ }
-
-        await _cts.CancelAsync().ConfigureAwait(false);
-        _cts.Dispose();
+        await _outbox.DisposeAsync().ConfigureAwait(false);
     }
 }

@@ -57,6 +57,13 @@ separately. Nothing in that list is stubbed.
   status re-orders itself with two graphs open, each keeping its range. **Not checked:** the
   held-alert timing against a real mail server or webhook service, and the off-screen check with a
   second monitor actually unplugged.
+- **Alert retry and history** (after 1.16). By self-test: retries until delivered, each channel on its
+  own; refusals not repeated; a recovery replacing an unsent "down"; order per host; unsent alerts
+  and history surviving a restart; giving up after a day; the bounds; and which answers of a real
+  local web server are retried. In the real app on a Windows 11 VM (UI Automation): with the webhook
+  unreachable the alerts were listed as waiting with the reason and next try, **Try again** delivered
+  them once it was up, and one answered 404 was shown as failed. **Not checked:** retries through a
+  real mail server, and the automatic retry when the network returns or the machine wakes.
 - **The notification choices** (1.14): each transition maps to one event, a superseded degraded
   episode is never announced, the `NotifyEvents` INI form round-trips (including `None`) and
   ignores unknown names, a board saved before 1.14 loads with the choices its old switches made,
@@ -131,7 +138,7 @@ These are believed to work and are not proven. Each has a way to settle it.
   [ARCHITECTURE.md](ARCHITECTURE.md) now carry the reference material, so the README could be
   trimmed to an overview with links.
 - **Alert delivery** is a static `Authorization` header for the webhook and plain SMTP login for
-  email. There is no OAuth, retry queue or delivery history.
+  email. There is no OAuth.
 
 ## Deliberately not included
 

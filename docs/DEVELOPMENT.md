@@ -161,7 +161,7 @@ certificate, not the packaging.
 
 - **Line endings.** `.gitattributes` stores LF and checks out CRLF. Do not convert files by hand; a
   whole-file diff means something went wrong.
-- **Runtime files never go in git** — `*.state.ini`, `*.outages.csv`, `pingboard-events.csv*`, and a
+- **Runtime files never go in git** — `*.state.ini`, `*.outages.csv`, `*.alerts.csv`, `pingboard-events.csv*`, and a
   `config.ini` at the repo root are ignored on purpose.
 - **This repository is public.** No real hostnames, internal addresses, credentials or personal
   details in code, tests, docs, demo boards or screenshots.
