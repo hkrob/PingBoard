@@ -3353,7 +3353,9 @@ internal static class SelfTest
         Send("blip", false); Send("blip", true); Send("blip", false); Send("blip", true);
 
         // Renamed while its second "down" is held, then back: still a blip.
+        // The first pair has to arrive before the rename, or it is rightly sent under the new name.
         Send("old-name", false); Send("old-name", true); Send("old-name", false);
+        for (var i = 0; i < 50 && Events("old-name") != "down,recovered"; i++) Thread.Sleep(20);
         dispatcher.Rename("old-name", "new-name");
         Send("new-name", true);
 
