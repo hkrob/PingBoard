@@ -37,6 +37,9 @@ Per-machine UI preferences are *not* part of the board. They live in
 - Keys and section names are case-insensitive. Section names may contain spaces (`[Target:Backup site]`).
 - A line starting with `;` or `#` is a comment. A trailing comment needs whitespace before the `;`.
 - Booleans accept `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`.
+- A value containing ` #` or ` ;` is written in double quotes, so that part is not read as a
+  comment: `Site="Rack #3"`. Version 1.15 and earlier do not understand the quotes and still cut
+  such a value short.
 - Lists (`Tags`, `SelectedTags`, `SelectedSites`) are comma-separated; blanks and case-insensitive
   duplicates are dropped.
 - **Out-of-range numbers are clamped, not rejected**, so a hand-edited typo cannot stop the app
@@ -60,7 +63,7 @@ Global defaults. Every numeric probe setting can be overridden per target.
 | `Ttl` | `64` | 1 – 255 | ICMP TTL |
 | `RollingWindow` | `300` | 10 – 10 000 | Probes kept per target for Loss %, avg/min/max, jitter and the graphs. A fixed, preallocated ring |
 | `PreferIPv4` | `true` | | Pick the A record when a name has both |
-| `DnsCacheSeconds` | `300` | 1 – 86 400 | How long a resolved name is trusted |
+| `DnsCacheSeconds` | `300` | 1 – 86 400 | How long a resolved name is trusted. After that it is looked up again even if the host is answering; if the lookup fails, a host that is answering keeps its address |
 | `MaxConcurrent` | `32` | 1 – 512 | Ceiling on simultaneous in-flight probes |
 | `FailuresBeforeDown` | `3` | 1 – 100 | Consecutive failures before a target is declared down |
 | `FailuresBeforeReresolve` | `3` | 1 – 100 | Consecutive failures before the name is re-resolved ahead of the DNS TTL |
@@ -171,7 +174,7 @@ on load rather than left silently broken.
 | `SmtpUser` | *(empty)* | | |
 | `SmtpPassword` | *(empty)* | | **DPAPI-encrypted** |
 | `EmailFrom`, `EmailTo` | *(empty)* | | Both required for the sink to stay enabled |
-| `MinIntervalSeconds` | `60` | 0 – 86 400 | Suppresses repeat alerts **for the same target** within this window, so a flapping host does not fill an inbox. `0` disables the suppression |
+| `MinIntervalSeconds` | `60` | 0 – 86 400 | Limits repeat alerts **for the same target and kind of event** within this window, so a flapping host does not fill an inbox. A repeat "down" is held until the window ends: it is sent if the host is still down, and dropped if it has recovered. `0` disables the limit |
 | `NotifyEvents` | `Down,Recovered` | as in `[Settings]` | Events sent by webhook and email, independent of the desktop set. Since 1.14; when absent, derived from the two keys below |
 | `NotifyOnRecovery` | `true` | | *Before 1.14.* Recovered, and back to normal. Still written for older copies |
 | `NotifyOnDegraded` | `false` | | *Before 1.14.* Degraded, back to normal and certificate. Still written for older copies |

@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 557 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 616 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -645,6 +645,13 @@ pause, graph, copy, reset and remove act on the whole selection (the labels say 
 right-click any other row and they act on that row alone, so a right-click on one host can never
 remove others that happened to be highlighted. Edit and Duplicate always act on the row clicked.
 Duplicate opens the target dialog pre-filled, named `<name> (copy)` — numbered if that is taken.
+Reset statistics asks first, because it also clears thirty days of availability and latency.
+
+### Sorting and filtering by status
+
+Sorted by **Status**, the board puts failures first, then degraded hosts, then those not being
+watched, then healthy ones, and keeps itself in that order as hosts fail and recover. The
+**Problems** filter shows failing and degraded hosts.
 
 ### The latency graph
 
@@ -689,8 +696,8 @@ already show every failed probe.
 It reads the outage log, so it holds what the outage log holds. That log keeps the last
 500 transitions across the whole board, and it is kept across restarts only when
 `OutageLogEnabled` is on, which is the default. A host on a quiet board keeps months of history;
-a host beside one that flaps keeps less. History is filed under the host's name, so renaming a
-host starts its list afresh, and its old outages stay in the outage log under the old name.
+a host beside one that flaps keeps less. History is filed under the host's name, and
+renaming a host in the app takes its history with it.
 
 ---
 

@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using PingBoard.Core;
 
 namespace PingBoard.App.ViewModels;
@@ -66,6 +67,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     /// history with nothing. Every save is refused until a board has loaded.
     /// </summary>
     private bool _loadFailed;
+
+    /// <summary>When the board was last put in order; see <see cref="RefreshStatusOrder"/>.</summary>
+    private long _sortedAtTick;
 
     /// <summary>
     /// Held while a transition is added to the journal and its file, so the two agree. Transitions
@@ -225,6 +229,22 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     [ObservableProperty] public partial string BannerText { get; private set; } = "";
     [ObservableProperty] public partial bool BannerVisible { get; private set; }
+
+    /// <summary>A board that did not load is an error with a way out, not a notice to dismiss.</summary>
+    [ObservableProperty] public partial InfoBarSeverity BannerSeverity { get; private set; } = InfoBarSeverity.Warning;
+    [ObservableProperty] public partial bool BannerClosable { get; private set; } = true;
+    [ObservableProperty] public partial Visibility RetryVisibility { get; private set; } = Visibility.Collapsed;
+
+    private void SetLoadFailed(bool failed)
+    {
+        // Cleared first, or the old message would be protected from being hidden.
+        var was = _loadFailed;
+        _loadFailed = failed;
+        BannerSeverity = failed ? InfoBarSeverity.Error : InfoBarSeverity.Warning;
+        BannerClosable = !failed;
+        RetryVisibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        if (was && !failed) HideBanner();
+    }
     [ObservableProperty] public partial SortKey Sort { get; private set; } = SortKey.Name;
     [ObservableProperty] public partial bool SortDescending { get; private set; }
 
@@ -252,13 +272,14 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         {
             config = ConfigStore.Load(configPath);
             _alertSettings = config.Alerts;
-            _loadFailed = false;
+            SetLoadFailed(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _loadFailed = true;
-            ShowBanner($"Could not read {Path.GetFileName(configPath)}, so nothing is being monitored and nothing "
-                + $"will be saved over it. Open it again from the ⋯ menu. ({ex.Message})");
+            SetLoadFailed(true);
+            BannerText = $"Nothing is being monitored: {Path.GetFileName(configPath)} could not be read. "
+                + $"Nothing will be saved over it. ({ex.Message})";
+            BannerVisible = true;
             config = new BoardConfig(new Settings(), []);
 
             // Null, not the fallback defaults: a later autosave must preserve the alert section we
@@ -437,6 +458,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         if (_boardVisible)
         {
             RefreshTabs();
+            RefreshStatusOrder();
             RefreshFilterMembership();
             FitColumnsIfDue();
         }
@@ -1094,12 +1116,17 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     public void ShowBanner(string text)
     {
+        // Nothing else matters as much as a board that is not being monitored.
+        if (_loadFailed) return;
+
         BannerText = text;
         BannerVisible = true;
     }
 
     public void HideBanner()
     {
+        if (_loadFailed) return;
+
         BannerVisible = false;
         BannerText = "";
     }
@@ -1114,8 +1141,27 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         ApplySort();
     }
 
+    /// <summary>
+    /// Keeps a board sorted by status in order as hosts fail and recover. Sorted only when asked,
+    /// it went stale: a host that had gone down stayed below healthy ones until the heading was
+    /// clicked again. Limited to once every few seconds so a flapping host does not make rows jump.
+    /// </summary>
+    private void RefreshStatusOrder()
+    {
+        if (Sort != SortKey.Status || Environment.TickCount64 - _sortedAtTick < 3000) return;
+
+        for (var i = 1; i < Rows.Count; i++)
+        {
+            var step = Rows[i].Snapshot.Status.SortRank() - Rows[i - 1].Snapshot.Status.SortRank();
+            if (SortDescending ? step <= 0 : step >= 0) continue;
+            ApplySort();
+            return;
+        }
+    }
+
     private void ApplySort()
     {
+        _sortedAtTick = Environment.TickCount64;
         var ordered = Rows.ToList();
 
         Comparison<TargetRow> compare = Sort switch
@@ -1132,7 +1178,10 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             _ => (a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase),
         };
 
-        ordered.Sort(compare);
+        // By name among equals, so a board that re-sorts itself does not shuffle them.
+        ordered.Sort((a, b) => compare(a, b) is var order && order != 0
+            ? order
+            : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         if (SortDescending) ordered.Reverse();
 
         // Move rather than clear-and-refill, which would lose the scroll position and rebuild
@@ -1469,12 +1518,8 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
     {
         if (ConfigPath.Length == 0) return;
 
-        if (_loadFailed)
-        {
-            ShowBanner($"Not saved: {ConfigName} could not be read earlier, and saving now would replace it. "
-                + "Open it again from the ⋯ menu.");
-            return;
-        }
+        // The banner is already saying so, and stays until a board loads.
+        if (_loadFailed) return;
 
         try
         {

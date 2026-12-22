@@ -169,7 +169,7 @@
 
                     <CheckBox x:Name="WebhookCheck" Content="POST to a webhook" />
                     <TextBox x:Name="WebhookUrlBox" Header="Webhook URL"
-                             PlaceholderText="https://hooks.example.com/abc" />
+                             PlaceholderText="e.g. https://hooks.example.com/abc" />
                     <PasswordBox x:Name="WebhookAuthBox" Header="Authorization header (optional)"
                                  PlaceholderText="Bearer …" />
 

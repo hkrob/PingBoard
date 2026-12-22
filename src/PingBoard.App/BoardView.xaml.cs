@@ -499,6 +499,12 @@ public sealed partial class BoardView : UserControl
         catch (Exception ex) { CrashLog.Write(ex); }
     }
 
+    private async void OnRetryLoad(object sender, RoutedEventArgs e)
+    {
+        try { await Vm.LoadAsync(Vm.ConfigPath); }
+        catch (Exception ex) { CrashLog.Write(ex); }
+    }
+
     private void OnBannerClosed(InfoBar sender, object args) => Vm.HideBanner();
 
     // ---------------------------------------------------------------- theme
