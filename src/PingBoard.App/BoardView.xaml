@@ -136,15 +136,15 @@
                     <TextBlock Text="Add" />
                 </StackPanel>
             </Button>
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnEditTarget" ToolTipService.ToolTip="Edit selected target (F2)"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" x:Name="EditButton" Click="OnEditTarget" ToolTipService.ToolTip="Edit selected target (F2)"
                     AutomationProperties.Name="Edit selected target">
                 <TextBlock Text="&#xE70F;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
             </Button>
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnRemoveTarget" ToolTipService.ToolTip="Remove selected target (Del)"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" x:Name="RemoveButton" Click="OnRemoveTarget" ToolTipService.ToolTip="Remove selected target (Del)"
                     AutomationProperties.Name="Remove selected target">
                 <TextBlock Text="&#xE74D;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
             </Button>
-            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" Click="OnTogglePause" ToolTipService.ToolTip="Pause or resume selected target"
+            <Button FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" x:Name="PauseButton" Click="OnTogglePause" ToolTipService.ToolTip="Pause or resume selected target"
                     AutomationProperties.Name="Pause or resume selected target">
                 <TextBlock Text="&#xE769;" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind vm:ColumnLayout.Instance.ToolbarFontSize, Mode=OneWay}" />
             </Button>
@@ -366,6 +366,7 @@
                   FontSize="{x:Bind vm:ColumnLayout.Instance.CellFontSize, Mode=OneWay}"
                   PointerWheelChanged="OnBoardPointerWheel"
                   SelectionMode="Extended"
+                  SelectionChanged="OnSelectionChanged"
                   Padding="0,2,0,8"
                   ScrollViewer.HorizontalScrollMode="Auto"
                   ScrollViewer.HorizontalScrollBarVisibility="Auto"

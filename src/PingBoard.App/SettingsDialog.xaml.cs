@@ -49,6 +49,7 @@ public sealed partial class SettingsDialog : ContentDialog
             {
                 args.Cancel = true;
                 AlertsExpander.IsExpanded = true;
+                AlertsExpander.StartBringIntoView();
                 ErrorBar.Message = why;
                 ErrorBar.IsOpen = true;
                 return;

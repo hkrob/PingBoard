@@ -158,8 +158,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         return StatusFilterIndex switch
         {
-            1 => status.IsFailure(),
-            2 => status.IsOk(),
+            // Degraded is a problem to someone looking for problems, even though it counts as up.
+            1 => status.IsFailure() || status == TargetStatus.Degraded,
+            2 => status.IsHealthy(),
             3 => status is TargetStatus.Paused or TargetStatus.Suspended or TargetStatus.Unknown,
             _ => true,
         };
@@ -411,11 +412,13 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
         var up = 0;
         var down = 0;
         var idle = 0;
+        var degraded = 0;
 
         foreach (var row in Rows)
         {
             // Hidden, the row's snapshot is not being refreshed, so ask the engine directly.
             var status = _boardVisible ? row.Snapshot.Status : row.Target.Status;
+            if (status == TargetStatus.Degraded) degraded++;
             if (status.IsOk()) up++;
             else if (status.IsFailure()) down++;
             else idle++;
@@ -456,7 +459,9 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
         StatusText = _scheduler.IsSuspended
             ? $"Paused — {_scheduler.SuspendReason}"
-            : $"{Rows.Count} targets · {up} up · {down} down"
+            : $"{Rows.Count} targets · {up} up"
+              + (degraded > 0 ? $" ({degraded} degraded)" : "")
+              + $" · {down} down"
               + (idle > 0 ? $" · {idle} idle" : "")
               + filtered
               + zoom
@@ -661,11 +666,22 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
 
     private void RebuildVisibleRows()
     {
-        VisibleRows.Clear();
+        // Changed in place, never cleared: clearing lost the selection and the scroll position, so
+        // editing or pausing a host half-way down a long board jumped back to the top.
+        var wanted = Rows.Where(Passes).ToList();
+        var keep = wanted.ToHashSet();
 
-        foreach (var row in Rows)
-            if (Passes(row))
-                VisibleRows.Add(row);
+        for (var i = VisibleRows.Count - 1; i >= 0; i--)
+            if (!keep.Contains(VisibleRows[i])) VisibleRows.RemoveAt(i);
+
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            if (i < VisibleRows.Count && ReferenceEquals(VisibleRows[i], wanted[i])) continue;
+
+            var current = VisibleRows.IndexOf(wanted[i]);
+            if (current < 0) VisibleRows.Insert(i, wanted[i]);
+            else VisibleRows.Move(current, i);
+        }
 
         TabStripVisibility = Tabs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         FilterActiveVisibility = FilterText.Length > 0 || StatusFilterIndex != 0

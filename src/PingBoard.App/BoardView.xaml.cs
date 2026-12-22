@@ -28,6 +28,7 @@ public sealed partial class BoardView : UserControl
         BuildColumnsMenu();
         ColumnsFlyout.Opening += (_, _) => RefreshColumnsMenu();
         UpdateSortIndicator();
+        SyncSelectionButtons();
 
         // Read from the registry rather than from our own saved state: the entry can be removed
         // by another tool, or by the uninstaller, and the menu should show what is actually true.
@@ -91,6 +92,17 @@ public sealed partial class BoardView : UserControl
     public UIElement TitleBar => TitleBarArea;
 
     private TargetRow? Selected => BoardList.SelectedItem as TargetRow;
+
+    /// <summary>Edit, Remove and Pause act on the selection, so without one they look unavailable.</summary>
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => SyncSelectionButtons();
+
+    private void SyncSelectionButtons()
+    {
+        var any = BoardList.SelectedItems.Count > 0;
+        EditButton.IsEnabled = any;
+        RemoveButton.IsEnabled = any;
+        PauseButton.IsEnabled = any;
+    }
 
     private List<TargetRow> SelectedRows => BoardList.SelectedItems.OfType<TargetRow>().ToList();
 
@@ -266,7 +278,39 @@ public sealed partial class BoardView : UserControl
 
     private void OnRowReset(object sender, RoutedEventArgs e)
     {
-        foreach (var row in MenuRows(sender)) Vm.ResetStats(row);
+        ConfirmAndReset(MenuRows(sender).ToList());
+    }
+
+    /// <summary>
+    /// Asks first, for one host as for many: a reset also clears thirty days of availability and
+    /// latency, and nothing brings those back.
+    /// </summary>
+    private async void ConfirmAndReset(IReadOnlyList<TargetRow> rows)
+    {
+        try
+        {
+            if (rows.Count == 0) return;
+
+            var confirm = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "Reset statistics",
+                Content = new TextBlock
+                {
+                    Text = $"Clear the counters, graphs and 30-day history of "
+                           + (rows.Count == 1 ? $"“{rows[0].Name}”" : $"{rows.Count} targets")
+                           + "? This cannot be undone. Recorded outages are kept.",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                PrimaryButtonText = "Reset",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            foreach (var row in rows) Vm.ResetStats(row);
+        }
+        catch (Exception ex) { CrashLog.Write(ex); }
     }
 
     private async void OnRowRemove(object sender, RoutedEventArgs e)
@@ -309,12 +353,16 @@ public sealed partial class BoardView : UserControl
 
     private void OnTogglePause(object sender, RoutedEventArgs e)
     {
-        foreach (var row in SelectedRows) Vm.TogglePaused(row);
+        // The row menu's rule: everything selected ends in the same state. Flipping each one turned
+        // a mixed selection inside out, starting the paused hosts and pausing the rest.
+        var rows = SelectedRows;
+        var pause = !rows.All(r => !r.Target.Config.Enabled);
+        foreach (var row in rows) Vm.SetPaused(row, pause);
     }
 
     private void OnResetSelected(object sender, RoutedEventArgs e)
     {
-        foreach (var row in SelectedRows) Vm.ResetStats(row);
+        ConfirmAndReset(SelectedRows);
     }
 
     private async void OnResetAll(object sender, RoutedEventArgs e)
