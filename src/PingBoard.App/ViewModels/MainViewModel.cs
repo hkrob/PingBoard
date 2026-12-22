@@ -1612,7 +1612,7 @@ public sealed partial class MainViewModel : ObservableObject, IAsyncDisposable
             || (kept.Count >= TransitionJournal.Capacity && kept[0].When > now.AddDays(-7));
 
         return WeeklySummary.Build(
-            [.. Rows.Select(r => (r.Target.Config.Name, r.Target.Availability))], Journal.Outages(now), partial, now);
+            Rows.Select(r => (r.Target.Config.Name, r.Target.Availability)).ToList(), Journal.Outages(now), partial, now);
     }
 
     private void SendSummaryIfDue()
