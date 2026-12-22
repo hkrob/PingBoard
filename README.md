@@ -104,7 +104,7 @@ structurally — it is a separate project — so the part that has to be correct
 stress-tested without XAML in the way.
 
 ```bash
-dotnet run --project src/PingBoard.Harness -- --selftest        # 702 assertions
+dotnet run --project src/PingBoard.Harness -- --selftest        # 720 assertions
 dotnet run --project src/PingBoard.Harness -- board.ini --seconds 300
 ```
 
@@ -543,6 +543,22 @@ board.
 A sink that fails is also reported in the status bar. An alerting path that breaks quietly is the
 worst state this app can be in — the board looks healthy and you believe you will be told when it
 is not.
+
+### Backups
+
+Once a day PingBoard copies the board, its statistics and its outage log into one zip file, in a
+folder beside the board (`config.backups`), and keeps the 14 newest. ⋯ → **Backups…**
+lists them; pick one and press **Restore** to go back to it. **Back up now** makes an extra one,
+which is worth doing before a big change.
+
+The board as it is gets backed up before every restore, so a restore can be undone the same way. An
+outage still running in the backup is ended at the time the backup was made, and a host that is down
+while you restore is announced again if it stays down, but not if it comes back meanwhile. Passwords stay encrypted
+for your Windows account, as they are in the board. The alert history is not included, because it
+holds alerts still waiting to be sent, and neither is the events CSV.
+
+The folder is on the same disk as the board. For protection against losing the disk, include it in
+whatever backs up your PC.
 
 ### Weekly summary
 

@@ -516,6 +516,33 @@ public sealed partial class BoardView : UserControl
         }
     }
 
+    private async void OnBackups(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (await BackupsDialog.ShowAsync(XamlRoot, Vm) is not { } backup) return;
+
+            await Vm.RestoreBackupAsync(backup);
+            UpdateSortIndicator();
+            Vm.ShowBanner($"Restored the {BackupsDialog.Describe(backup)}. The board as it was before is in Backups.",
+                InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+
+            // A dialog, not the banner: that one is taken when the board has not loaded, which is
+            // when somebody is most likely to be restoring.
+            await new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "The backup was not restored",
+                Content = new TextBlock { Text = $"{ex.Message}\n\nThe board was left as it was.", TextWrapping = TextWrapping.Wrap },
+                CloseButtonText = "Close",
+            }.ShowAsync();
+        }
+    }
+
     private async void OnOpenLogFolder(object sender, RoutedEventArgs e)
     {
         try
