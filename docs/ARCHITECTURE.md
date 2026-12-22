@@ -77,6 +77,7 @@ UI never reads live engine state: a 4 Hz timer pulls immutable snapshots into ro
 | | `NotifyEvents.cs` | Which events notify, per channel: transition → event, the INI form, and reading pre-1.14 switches |
 | | `AlertDispatcher.cs` | Which alerts to send, per-target repeat suppression, and how each channel sends |
 | | `AlertOutbox.cs` | Delivery workers, retries, and the alert history (`board.alerts.csv`) |
+| | `WeeklySummary.cs` | The weekly message: when it is due, and its text |
 | | `ProtectedValue.cs` | DPAPI wrapper for the two stored secrets |
 | Config | `Settings.cs` | Global defaults + `Validate()` clamps |
 | | `ConfigStore.cs` | `ConfigStore` (the `.ini`) and `StateStore` (the `.state.ini` sidecar) |

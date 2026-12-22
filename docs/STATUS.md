@@ -71,6 +71,11 @@ separately. Nothing in that list is stubbed.
   to the hosts. In the real app on a Windows 11 VM (UI Automation): three hosts put behind a router
   from the right-click menu, the router renamed, then stopped: one outage, three rows marked with its
   name. **Not checked:** a real router failing, with hosts probed by ICMP behind it.
+- **Weekly summary** (after 1.17). By self-test: when it is due (once, caught up for three days, not
+  repeated when the time is changed), its figures and wording, its size, and surviving a restart
+  unsent. In the real app on a Windows 11 VM (UI Automation), against a local webhook: sent by the
+  button, and by itself at the chosen hour. **Not checked:** through a real mail server, or over a
+  real week.
 - **The notification choices** (1.14): each transition maps to one event, a superseded degraded
   episode is never announced, the `NotifyEvents` INI form round-trips (including `None`) and
   ignores unknown names, a board saved before 1.14 loads with the choices its old switches made,

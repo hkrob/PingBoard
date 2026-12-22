@@ -161,7 +161,9 @@ public static class AlertHistoryDialog
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         Add(grid, 0, alert.Payload.When.LocalDateTime.ToString("dd MMM HH:mm:ss", CultureInfo.CurrentCulture), 0.85, mono: true);
-        Add(grid, 1, $"{alert.Payload.Target} {What(alert.Payload.Event)}", 1.0);
+        Add(grid, 1, alert.Payload.Event == WeeklySummary.EventName
+            ? $"Weekly summary: {alert.Payload.Status}"
+            : $"{alert.Payload.Target} {What(alert.Payload.Event)}", 1.0);
         Add(grid, 2, alert.Channel == AlertChannel.Webhook ? "Webhook" : "Email", 0.85);
 
         var (glyph, text, brush) = alert.State switch

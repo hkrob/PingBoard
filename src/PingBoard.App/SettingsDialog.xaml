@@ -195,6 +195,17 @@
                     <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
                                Text="Which events are sent is chosen in the Webhook / email column under Notifications above." />
 
+                    <CheckBox x:Name="WeeklyCheck" Content="Send a weekly summary" Margin="0,6,0,0" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <ComboBox x:Name="WeeklyDayBox" Header="Every" Width="150" />
+                        <ComboBox x:Name="WeeklyHourBox" Header="At" Width="120" />
+                        <Button x:Name="WeeklyNowButton" Content="Send one now" Click="OnSendSummary"
+                                VerticalAlignment="Bottom" />
+                    </StackPanel>
+                    <TextBlock x:Name="WeeklyResult" FontSize="12" Opacity="0.75" TextWrapping="Wrap" Visibility="Collapsed" />
+                    <TextBlock FontSize="12" Opacity="0.65" TextWrapping="Wrap"
+                               Text="Uptime, longest outages and slowest hosts of the last seven days, sent to the webhook and email above. If this PC is off at that time, it goes out when PingBoard next runs, up to three days late." />
+
                     <StackPanel Orientation="Horizontal" Spacing="12">
                         <Button x:Name="TestAlertButton" Content="Send a test alert" Click="OnSendTestAlert" />
                         <TextBlock x:Name="TestAlertResult" VerticalAlignment="Center"

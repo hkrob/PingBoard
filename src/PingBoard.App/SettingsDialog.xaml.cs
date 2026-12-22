@@ -45,7 +45,8 @@ public sealed partial class SettingsDialog : ContentDialog
             // Validate switches off a sink with nowhere to send. Doing that to a box the user has
             // just ticked, and closing as if all were well, leaves them believing they are covered.
             if (AlertSettings.WhyUnusable(WebhookCheck.IsChecked == true, WebhookUrlBox.Text,
-                    EmailCheck.IsChecked == true, SmtpHostBox.Text, EmailFromBox.Text, EmailToBox.Text) is { } why)
+                    EmailCheck.IsChecked == true, SmtpHostBox.Text, EmailFromBox.Text, EmailToBox.Text,
+                    WeeklyCheck.IsChecked == true) is { } why)
             {
                 args.Cancel = true;
                 AlertsExpander.IsExpanded = true;
@@ -85,8 +86,21 @@ public sealed partial class SettingsDialog : ContentDialog
         EmailToBox.Text = alerts.EmailTo;
 
         MinIntervalBox.Value = alerts.MinIntervalSeconds;
+
+        WeeklyCheck.IsChecked = alerts.WeeklySummary;
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        foreach (var day in WeekDays) WeeklyDayBox.Items.Add(culture.DateTimeFormat.GetDayName(day));
+        WeeklyDayBox.SelectedIndex = Array.IndexOf(WeekDays, alerts.WeeklySummaryDay);
+        for (var hour = 0; hour < 24; hour++) WeeklyHourBox.Items.Add(new TimeOnly(hour, 0).ToString("t", culture));
+        WeeklyHourBox.SelectedIndex = alerts.WeeklySummaryHour;
         ShowEvents(alerts.Events, desktop: false);
     }
+
+    private static readonly DayOfWeek[] WeekDays =
+    [
+        DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
+        DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday,
+    ];
 
     /// <summary>The notification grid's rows: each event with its desktop and webhook/email box.</summary>
     private (NotifyEvents Event, CheckBox Desktop, CheckBox Remote)[] EventRows =>
@@ -131,6 +145,9 @@ public sealed partial class SettingsDialog : ContentDialog
 
         alerts.MinIntervalSeconds = Read(MinIntervalBox, current.MinIntervalSeconds);
         alerts.Events = ReadEvents(desktop: false);
+        alerts.WeeklySummary = WeeklyCheck.IsChecked == true;
+        alerts.WeeklySummaryDay = WeekDays[Math.Max(0, WeeklyDayBox.SelectedIndex)];
+        alerts.WeeklySummaryHour = Math.Max(0, WeeklyHourBox.SelectedIndex);
 
         // Validate clamps the numbers and switches off any sink with nowhere to send, which is the
         // failure mode worth catching here: enabled, misconfigured, and silent.
@@ -145,33 +162,43 @@ public sealed partial class SettingsDialog : ContentDialog
     /// to try. Discovering it does not at the moment something breaks is the worst possible time.
     /// </para>
     /// </summary>
-    private async void OnSendTestAlert(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    private void OnSendTestAlert(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) =>
+        SendNow(TestAlertButton, TestAlertResult, (vm, alerts) => vm.SendTestAlertAsync(alerts, CancellationToken.None));
+
+    private void OnSendSummary(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) =>
+        SendNow(WeeklyNowButton, WeeklyResult, (vm, alerts) => vm.SendSummaryNowAsync(alerts, CancellationToken.None));
+
+    private async void SendNow(Button button, TextBlock result, Func<MainViewModel, AlertSettings, Task<string?>> send)
     {
         if (_vm is null) return;
 
-        TestAlertButton.IsEnabled = false;
-        TestAlertResult.Text = "Sending…";
+        button.IsEnabled = false;
+        result.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        result.Text = "Sending…";
 
         try
         {
-            var candidate = BuildAlerts(new AlertSettings());
+            var alerts = BuildAlerts(new AlertSettings());
+            var error = await send(_vm, alerts).ConfigureAwait(true);
 
-            var error = await _vm.SendTestAlertAsync(candidate, CancellationToken.None)
-                                 .ConfigureAwait(true);
-
-            TestAlertResult.Text = error is null
-                ? "Sent."
+            result.Text = error is null
+                ? alerts is { WebhookEnabled: true, EmailEnabled: true } ? "Sent by webhook and email."
+                    : alerts.EmailEnabled ? "Sent by email." : "Sent by webhook."
                 : "Failed — " + error;
+
+            // Below the fold otherwise, and the button would seem to have done nothing.
+            result.UpdateLayout();
+            result.StartBringIntoView();
         }
         catch (Exception ex)
         {
             // An async void handler that throws takes the process with it.
             CrashLog.Write(ex);
-            TestAlertResult.Text = "Failed — " + ex.Message;
+            result.Text = "Failed — " + ex.Message;
         }
         finally
         {
-            TestAlertButton.IsEnabled = true;
+            button.IsEnabled = true;
         }
     }
 

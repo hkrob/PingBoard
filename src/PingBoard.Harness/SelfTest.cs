@@ -90,6 +90,7 @@ internal static class SelfTest
             WebhookAnswersDecideARetry();
             HostsBehindADeadRouterAreNotDown(scratch);
             OneRouterOutageIsOneAlert();
+            TheWeeklySummaryIsSentOnceAndSaysWhatHappened(scratch);
         }
         finally
         {
@@ -4071,6 +4072,110 @@ internal static class SelfTest
         Check("behind: one recovery closes it", Events() == "one down, one up, router down, router up");
 
         scheduler.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// The weekly summary: sent once a week whatever the PC was doing at the time, and never claiming
+    /// more than the records show.
+    /// </summary>
+    private static void TheWeeklySummaryIsSentOnceAndSaysWhatHappened(string dir)
+    {
+        // Monday 21 December 2026, 09:00.
+        var now = new DateTimeOffset(2026, 12, 21, 9, 0, 0, TimeSpan.FromHours(11));
+        bool Due(double lastHoursAgo, double hoursFromNow = 0) => WeeklySummary.IsDue(
+            now.AddHours(hoursFromNow - lastHoursAgo), now.AddHours(hoursFromNow), DayOfWeek.Monday, 8);
+
+        Check("weekly: due an hour after its time", Due(168));
+        Check("weekly: not before it", !Due(166, -2));
+        Check("weekly: not twice", !Due(1));
+        Check("weekly: not when only just switched on", !Due(0.5));
+        Check("weekly: caught up two days late", Due(200, 48));
+        Check("weekly: but not four days late", !Due(300, 96));
+        Check("weekly: moving the time on the day does not repeat it",
+            !WeeklySummary.IsDue(now.AddHours(-1), now.AddHours(3), DayOfWeek.Monday, 12));
+
+        AvailabilityLog Log(int hours, int failEvery, int rtt)
+        {
+            var log = new AvailabilityLog();
+            for (var h = 0; h < hours; h++)
+                for (var i = 0; i < 10; i++)
+                {
+                    var failed = failEvery > 0 && (h * 10 + i) % failEvery == 0;
+                    log.Record(failed ? TargetStatus.Timeout : TargetStatus.Ok, now.AddHours(-h), failed ? -1 : rtt);
+                }
+            return log;
+        }
+
+        Outage Out(string name, double startHoursAgo, double? endHoursAgo, TransitionKind kind = TransitionKind.Hard) => new(
+            name, now.AddHours(-startHoursAgo), endHoursAgo is { } e ? now.AddHours(-e) : null,
+            TimeSpan.FromHours(startHoursAgo - (endHoursAgo ?? 0)), TargetStatus.Timeout, kind);
+
+        var hosts = new[] { ("good", Log(168, 0, 5)), ("bad", Log(168, 10, 200)), ("new", new AvailabilityLog()) };
+        var outages = new[]
+        {
+            Out("bad", 30, 27), Out("bad", 400, 300), Out("old", 170, 167), Out("bad", 5, null),
+            Out("bad", 20, 10, TransitionKind.Degraded),
+        };
+        var p = WeeklySummary.Build(hosts, outages, false, now);
+
+        Check("weekly: the headline", p.Summary() == $"PingBoard weekly summary: 95.00% average uptime, 3 outages ({p.Host})");
+        Check("weekly: a host never checked is not counted", p.Text.Contains("95.00% across 2 hosts", StringComparison.Ordinal));
+        Check("weekly: only this week's part of an outage counts", p.Text.Contains("Outages: 3, 9h 0m in total", StringComparison.Ordinal)
+            && p.Text.Contains("old: 1h 0m, since before this week to", StringComparison.Ordinal));
+        Check("weekly: the longest comes first, and one still running says so",
+            p.Text.Contains("Longest outages\n- bad: 5h 0m, from Mon 04:00, still down\n- bad: 3h 0m, from Sun 03:00 to Sun 06:00\n", StringComparison.Ordinal));
+        Check("weekly: hosts that never failed are not listed as low", p.Text.Contains("Lowest uptime\n- bad: 90.00%\n\n", StringComparison.Ordinal));
+        Check("weekly: the slowest first", p.Text.Contains("Slowest hosts\n- bad: 200 ms on average, 95% within 200 ms\n- good: 5 ms", StringComparison.Ordinal));
+        Check("weekly: a host under a millisecond is not called slow",
+            !WeeklySummary.Build([("lan", Log(168, 0, 0))], [], false, now).Text.Contains("Slowest", StringComparison.Ordinal));
+        Check("weekly: it says which seven days", p.Text.StartsWith("The seven days to Mon 21 Dec 09:00\n", StringComparison.Ordinal));
+        Check("weekly: a whole week needs no caveat", !p.Text.Contains("Based on", StringComparison.Ordinal));
+
+        var part = WeeklySummary.Build([("good", Log(50, 0, 5))], [], false, now);
+        Check("weekly: part of a week says so", part.Text.Contains("Based on 50 of 168 hours", StringComparison.Ordinal));
+        Check("weekly: nothing wrong reads as such", part.Status == "100% average uptime, no outages" && !part.Text.Contains("Longest", StringComparison.Ordinal));
+        Check("weekly: an empty board does not claim to be up", WeeklySummary.Build([], [], false, now).Status == "nothing was checked");
+        Check("weekly: a record that was cut short says at least",
+            WeeklySummary.Build(hosts, outages, true, now).Status.EndsWith("at least 3 outages", StringComparison.Ordinal));
+
+        var many = Enumerable.Range(0, 60).Select(i => (new string('x', 200) + i, Log(168, 3 + i, 500))).ToList();
+        var longest = WeeklySummary.Build(many, [.. many.Select(m => Out(m.Item1, 9, 1))], false, now);
+        Check("weekly: it fits in a chat message", longest.ToJson().Length < 2000);
+
+        using (var json = System.Text.Json.JsonDocument.Parse(p.ToJson()))
+            Check("weekly: the webhook carries the whole text",
+                json.RootElement.GetProperty("text").GetString() == p.Summary() + "\n" + p.Text
+                && json.RootElement.GetProperty("event").GetString() == "weekly_summary");
+        Check("weekly: the email has proper line endings",
+            p.Body().Contains("Slowest hosts\r\n- bad", StringComparison.Ordinal) && !p.Body().Replace("\r\n", "", StringComparison.Ordinal).Contains('\n'));
+
+        // Unsent at shutdown, it must come back whole.
+        var path = Path.Combine(dir, "weekly.alerts.csv");
+        var tricky = p with { Text = "a\\n b\nc, \"d\"" };
+        Task<SendResult> Down(AlertChannel c, AlertPayload x, CancellationToken ct) => Task.FromResult(new SendResult("down", Unreachable: true));
+        var box = new AlertOutbox(path, Down, c => c == AlertChannel.Webhook, [TimeSpan.FromHours(1)]);
+        box.Add(tricky);
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        box = new AlertOutbox(path, Down, c => c == AlertChannel.Webhook, [TimeSpan.FromHours(1)]);
+        Check("weekly: an unsent one survives a restart whole", box.Snapshot() is [{ Payload: var back }] && back.Text == tricky.Text);
+        box.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        var state = Path.Combine(dir, "weekly.state.ini");
+        StateStore.Save(state, [], now);
+        Check("weekly: when it was last sent is kept", StateStore.LoadSummarySent(state) == now);
+        StateStore.Save(state, []);
+        Check("weekly: and forgotten once switched off", StateStore.LoadSummarySent(state) is null);
+
+        var ini = Path.Combine(dir, "weekly.ini");
+        File.WriteAllText(ini, "[Alerts]\nWeeklySummary=true\nWeeklySummaryDay=friday\nWeeklySummaryHour=99\n");
+        Check("weekly: read from the board, and clamped", ConfigStore.Load(ini).Alerts is
+            { WeeklySummary: true, WeeklySummaryDay: DayOfWeek.Friday, WeeklySummaryHour: 23 });
+        File.WriteAllText(ini, "[Alerts]\nWeeklySummaryDay=42\n");
+        Check("weekly: refused with nowhere to send it",
+            AlertSettings.WhyUnusable(false, "", false, "", "", "", weekly: true) is not null
+            && AlertSettings.WhyUnusable(true, "https://example.com/", false, "", "", "", weekly: true) is null);
+        Check("weekly: off unless asked for, and nonsense is Monday", ConfigStore.Load(ini).Alerts is
+            { WeeklySummary: false, WeeklySummaryDay: DayOfWeek.Monday });
     }
 
     private static void Check(string name, bool ok)

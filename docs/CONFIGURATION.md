@@ -20,7 +20,7 @@ A **board** is one `.ini` plus sidecars that share its name and sit in the same 
 | File | Written by | Holds |
 |---|---|---|
 | `<board>.ini` | you, and the app on every edit | settings, targets, tabs, sites, alert sinks |
-| `<board>.state.ini` | the app, every 60 s and on exit | counters, probe history, 30 days of hourly availability and latency |
+| `<board>.state.ini` | the app, every 60 s and on exit | counters, probe history, 30 days of hourly availability and latency, when the last weekly summary went out |
 | `<board>.outages.csv` | the app | the outage log, so it survives a restart |
 | `<board>.alerts.csv` | the app | webhook and email alerts: unsent ones, and the last 500 finished |
 | `<LogPath>` (default `pingboard-events.csv`) | the app | every up/down/degraded transition |
@@ -182,6 +182,9 @@ on load rather than left silently broken.
 | `NotifyOnRecovery` | `true` | | *Before 1.14.* Recovered, and back to normal. Still written for older copies |
 | `NotifyOnDegraded` | `false` | | *Before 1.14.* Degraded, back to normal and certificate. Still written for older copies |
 | `TimeoutMs` | `10000` | 1000 – 120 000 | Per-delivery timeout |
+| `WeeklySummary` | `false` | | Send the [weekly summary](../README.md#weekly-summary) to the channels above |
+| `WeeklySummaryDay` | `Monday` | `Monday` – `Sunday` | |
+| `WeeklySummaryHour` | `8` | 0 – 23 | Local time |
 
 **Secrets.** `WebhookAuthorization` and `SmtpPassword` are stored as `dpapi:<base64>`, encrypted to
 the Windows **user profile** that wrote them, so a config that ends up in a backup, a sync folder
